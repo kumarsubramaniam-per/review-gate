@@ -1,0 +1,292 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { MARKER } from "./hook-file.mjs";
+import { waiverCommand } from "./push.mjs";
+import { RECORD_FORMAT, stateDir, writeJson } from "./state.mjs";
+import { makeBareRemote, makeRepo } from "./test-repo";
+
+// Tests for setup.mjs and remove.mjs, and end to end for the pre-push hook they write (the real hook text, not the
+// stand-in from test-repo.ts). Repos, bare remotes and data folders are throwaway ones under the OS temp folder; the
+// plugin root that setup links `current` to is this repo. Every git and node run gets an empty global git config and
+// no system config, so a core.hooksPath on the test machine cannot change the outcome.
+
+const here = import.meta.dirname;
+const SETUP = path.join(here, "setup.mjs");
+const REMOVE = path.join(here, "remove.mjs");
+const PLUGIN_ROOT = path.resolve(here, "..");
+const NODE_NOT_FOUND = "review gate: node not found on PATH; push refused (run git from a shell where node works)";
+const PLUGIN_NOT_FOUND =
+  "review gate: review-gate plugin not found; install it, start a Claude Code session, or run /review-gate:remove";
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!();
+});
+const tempDir = (prefix = "review-gate-setup-") => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+// One empty global git config for the whole file.
+const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-gitconfig-"));
+const emptyGitConfig = path.join(configDir, "gitconfig");
+fs.writeFileSync(emptyGitConfig, "");
+afterAll(() => fs.rmSync(configDir, { recursive: true, force: true }));
+
+const isolatedEnv = (extra: NodeJS.ProcessEnv = {}) => ({
+  ...process.env,
+  CLAUDECODE: "",
+  GIT_CONFIG_GLOBAL: emptyGitConfig,
+  GIT_CONFIG_NOSYSTEM: "1",
+  ...extra,
+});
+const runScript = (script: string, cwd: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
+  spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8", env: isolatedEnv(env) });
+const setup = (cwd: string, args: string[], env: NodeJS.ProcessEnv = {}) => runScript(SETUP, cwd, args, env);
+const remove = (cwd: string, args: string[] = []) => runScript(REMOVE, cwd, args);
+
+const repo = () => {
+  const r = makeRepo();
+  cleanups.push(r.cleanup);
+  return r;
+};
+const hookFile = (dir: string) => path.join(dir, ".git", "hooks", "pre-push");
+
+describe("setup.mjs", () => {
+  it("writes an executable pre-push with the marker, links `current`, prints the settings and the waiver", () => {
+    const r = repo();
+    const data = tempDir();
+    const result = setup(r.dir, ["--data-dir", data]);
+    expect(result.status).toBe(0);
+    const file = hookFile(r.dir);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o755);
+    expect(fs.readFileSync(file, "utf8").split("\n")[1]).toBe(MARKER);
+    expect(fs.realpathSync(path.join(data, "current"))).toBe(fs.realpathSync(PLUGIN_ROOT));
+    expect(result.stdout).toContain(file.split(path.sep).slice(-3).join(path.sep)); // .git/hooks/pre-push
+    expect(result.stdout).toContain("minEffort");
+    expect(result.stdout).toContain("medium");
+    expect(result.stdout).toContain("gateEveryone");
+    expect(result.stdout).toContain(`Waiver (owner only): ${waiverCommand(data)}`);
+  });
+
+  it("can run twice, rewriting its own hook with the new data folder", () => {
+    const r = repo();
+    expect(setup(r.dir, ["--data-dir", tempDir()]).status).toBe(0);
+    const second = tempDir();
+    expect(setup(r.dir, ["--data-dir", second]).status).toBe(0);
+    expect(fs.readFileSync(hookFile(r.dir), "utf8")).toContain(second);
+  });
+
+  it("refuses without --data-dir, with an empty one, or with an unknown argument", () => {
+    const r = repo();
+    for (const args of [[], ["--data-dir"], ["--data-dir", ""], ["--data-dir", tempDir(), "--extra"]]) {
+      const result = setup(r.dir, args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/^review gate: [^\n]+\n$/);
+    }
+    expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+  });
+
+  it("refuses outside a git repo", () => {
+    const result = setup(tempDir(), ["--data-dir", tempDir()]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/^review gate: [^\n]+\n$/);
+  });
+
+  it("refuses a pre-push it did not write, leaves it untouched and explains how to chain by hand", () => {
+    const r = repo();
+    const data = tempDir();
+    const file = hookFile(r.dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "#!/bin/sh\necho someone else's hook\n");
+    const result = setup(r.dir, ["--data-dir", data]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")[0]).toMatch(/^review gate: /);
+    expect(result.stderr).toContain("REVIEW_GATE_DATA=");
+    expect(result.stderr).toContain("export REVIEW_GATE_DATA");
+    expect(result.stderr).toContain('exec node "$REVIEW_GATE_DATA/current/scripts/check-push.mjs" "$@"');
+    expect(fs.readFileSync(file, "utf8")).toBe("#!/bin/sh\necho someone else's hook\n");
+  });
+
+  it("refuses core.hooksPath=.githooks and writes nothing", () => {
+    const r = repo();
+    r.run(["config", "core.hooksPath", ".githooks"]);
+    const result = setup(r.dir, ["--data-dir", tempDir()]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")[0]).toMatch(/^review gate: .*core\.hooksPath/);
+    expect(fs.existsSync(path.join(r.dir, ".githooks"))).toBe(false);
+  });
+
+  it("accepts core.hooksPath=.git/hooks and its absolute form, writing there", () => {
+    const r = repo();
+    r.run(["config", "core.hooksPath", ".git/hooks"]);
+    expect(setup(r.dir, ["--data-dir", tempDir()]).status).toBe(0);
+    expect(fs.readFileSync(hookFile(r.dir), "utf8")).toContain(MARKER);
+
+    const other = repo();
+    const custom = path.join(other.dir, ".git", "custom-hooks");
+    other.run(["config", "core.hooksPath", custom]);
+    expect(setup(other.dir, ["--data-dir", tempDir()]).status).toBe(0);
+    expect(fs.readFileSync(path.join(custom, "pre-push"), "utf8")).toContain(MARKER);
+  });
+
+  it("refuses a global core.hooksPath", () => {
+    const r = repo();
+    const globalConfig = path.join(tempDir(), "gitconfig");
+    fs.writeFileSync(globalConfig, `[core]\n\thooksPath = ${tempDir()}\n`);
+    const result = setup(r.dir, ["--data-dir", tempDir()], { GIT_CONFIG_GLOBAL: globalConfig });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("core.hooksPath");
+    expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+  });
+
+  it("in a linked worktree, writes into the main repo's shared hooks folder", () => {
+    const r = repo();
+    const wt = `${r.dir}-wt`;
+    cleanups.push(() => fs.rmSync(wt, { recursive: true, force: true }));
+    r.run(["worktree", "add", "-q", wt, "-b", "other"]);
+    expect(setup(wt, ["--data-dir", tempDir()]).status).toBe(0);
+    expect(fs.readFileSync(hookFile(r.dir), "utf8")).toContain(MARKER);
+  });
+
+  it("still installs with an invalid settings file, and prints the settings error", () => {
+    const r = repo();
+    fs.mkdirSync(path.join(r.dir, ".claude"));
+    fs.writeFileSync(path.join(r.dir, ".claude", "review-gate.json"), '{"minEffort":"huge"}');
+    const result = setup(r.dir, ["--data-dir", tempDir()]);
+    expect(result.status).toBe(0);
+    expect(fs.existsSync(hookFile(r.dir))).toBe(true);
+    expect(result.stdout).toContain('"minEffort" must be one of');
+    expect(result.stdout).toContain("; fix or remove .claude/review-gate.json");
+  });
+});
+
+describe("the written pre-push hook, end to end", () => {
+  function pushable(dataDir = tempDir()) {
+    const r = repo();
+    const remote = makeBareRemote();
+    cleanups.push(remote.cleanup);
+    r.run(["remote", "add", "origin", remote.dir]);
+    const result = setup(r.dir, ["--data-dir", dataDir]);
+    expect(result.status).toBe(0);
+    return Object.assign(r, { data: dataDir });
+  }
+  const push = (dir: string) =>
+    spawnSync("git", ["push", "-q", "origin", "feature"], { cwd: dir, encoding: "utf8", env: isolatedEnv() });
+  const record = (dir: string) => {
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+    writeJson(path.join(stateDir(dir), "passed", `${commit}.json`), { format: RECORD_FORMAT, kind: "review", commit });
+  };
+  // Runs the hook file itself with sh, as git would, with no refs on stdin.
+  const runHook = (dir: string, env: NodeJS.ProcessEnv = {}) =>
+    spawnSync("/bin/sh", [hookFile(dir), "origin", "unused-url"], {
+      cwd: dir,
+      encoding: "utf8",
+      input: "",
+      env: isolatedEnv(env),
+    });
+
+  it("refuses a push without a pass record and allows it with one", () => {
+    const r = pushable();
+    const refused = push(r.dir);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("review gate: push refused.");
+    expect(refused.stderr).toContain(waiverCommand(r.data));
+    record(r.dir);
+    expect(push(r.dir).status).toBe(0);
+  });
+
+  it("works when the data folder path has a space and a single quote", () => {
+    const data = path.join(tempDir(), "it's a data folder");
+    const r = pushable(data);
+    const refused = push(r.dir);
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain(waiverCommand(data));
+    record(r.dir);
+    expect(push(r.dir).status).toBe(0);
+  });
+
+  it("says the plugin is not found when `current` is missing", () => {
+    const r = pushable();
+    fs.rmSync(path.join(r.data, "current"));
+    const result = runHook(r.dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`${PLUGIN_NOT_FOUND}\n`);
+    expect(push(r.dir).status).not.toBe(0);
+  });
+
+  it("says the plugin is not found when `current` is a dangling link", () => {
+    const r = pushable();
+    const current = path.join(r.data, "current");
+    fs.rmSync(current);
+    fs.symlinkSync(path.join(r.data, "gone"), current);
+    const result = runHook(r.dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`${PLUGIN_NOT_FOUND}\n`);
+  });
+
+  it("says node is not found when PATH has no node (only git)", () => {
+    const r = pushable();
+    const bin = tempDir();
+    const gitPath = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    fs.symlinkSync(gitPath, path.join(bin, "git"));
+    const result = runHook(r.dir, { PATH: bin });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(`${NODE_NOT_FOUND}\n`);
+  });
+});
+
+describe("remove.mjs", () => {
+  const installed = () => {
+    const r = repo();
+    expect(setup(r.dir, ["--data-dir", tempDir()]).status).toBe(0);
+    fs.mkdirSync(path.join(stateDir(r.dir), "passed"), { recursive: true });
+    return r;
+  };
+
+  it("deletes its own hook, keeps the gate's records, and prints the remaining uninstall steps", () => {
+    const r = installed();
+    const result = remove(r.dir);
+    expect(result.status).toBe(0);
+    expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+    expect(fs.existsSync(stateDir(r.dir))).toBe(true);
+    expect(result.stdout).toContain("/plugin uninstall review-gate@kumarsubramaniam-per");
+    expect(result.stdout).toContain("~/.claude/plugins/data/review-gate-kumarsubramaniam-per");
+  });
+
+  it("with --purge, also deletes the gate's records folder", () => {
+    const r = installed();
+    expect(remove(r.dir, ["--purge"]).status).toBe(0);
+    expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+    expect(fs.existsSync(stateDir(r.dir))).toBe(false);
+    expect(fs.existsSync(path.join(r.dir, ".git"))).toBe(true);
+  });
+
+  it("refuses a pre-push it did not write and leaves it untouched", () => {
+    const r = repo();
+    const file = hookFile(r.dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "#!/bin/sh\nexit 0\n");
+    const result = remove(r.dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/^review gate: [^\n]+\n$/);
+    expect(fs.readFileSync(file, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+  });
+
+  it("says so when there is no hook, and succeeds", () => {
+    const r = repo();
+    const result = remove(r.dir);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("no pre-push hook");
+  });
+
+  it("refuses an unknown argument and outside a git repo", () => {
+    const r = installed();
+    expect(remove(r.dir, ["--everything"]).status).toBe(1);
+    expect(fs.existsSync(hookFile(r.dir))).toBe(true);
+    expect(remove(tempDir()).status).toBe(1);
+  });
+});
