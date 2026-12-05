@@ -330,9 +330,10 @@ Not TDD: this answers questions the later tasks depend on. Nothing from the spik
 
 - [ ] **Step 1: Write the README** from the design's section list. Every refusal message in the code appears in
   "Daily use" with what to do (check with `grep -rho "review gate: [^\"\`]*" scripts/*.mjs`). Limits include the
-  four kept gaps and "last checked on Claude Code <version>". Removal says `/plugin uninstall` deletes the data
-  folder (pushes are then refused until `/review-gate:remove`); "How it works" says a local development install runs
-  straight from the working copy (spike notes).
+  four kept gaps and "last checked on Claude Code <version>". Removal follows the spike notes' last decision
+  (remove per project first, then uninstall, then delete the data folder if still there; the "disable for me" /
+  "uninstall for everyone" prompt); "How it works" says a local development install runs straight from the working
+  copy.
 - [ ] **Step 2: Write `CHANGELOG.md`**: `## 0.1.0 (unreleased)`, checked against Claude Code `2.1.337` (or the
   version used in Step 3).
 - [ ] **Step 3: Manual check with the owner** (local marketplace = this repo): add the marketplace from the repo
