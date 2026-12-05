@@ -75,7 +75,14 @@ describe("parseSettings", () => {
   it("rejects a top-level null", () => expectError("null"));
   it("rejects a top-level list", () => expectError("[]"));
   it("rejects a top-level string", () => expectError('"x"'));
-  it("rejects a leading byte-order mark", () => expectError("﻿{}"));
+  it("rejects a leading byte-order mark", () => expectError("\uFEFF{}"));
+  it("rejects a __proto__ key as an unknown setting", () =>
+    expectError('{"__proto__":1}', 'unknown setting "__proto__"'));
+  it("rejects a number in blockOn", () => expectError('{"blockOn":[1]}', "blockOn"));
+  it("rejects null in blockOn", () => expectError('{"blockOn":[null]}', "blockOn"));
+  // The JSON text holds the escape \n, so the parsed key contains a real newline; the message must stay one line.
+  it("keeps the message on one line for a key with a newline", () =>
+    expectError('{"a\\nb":1}', "unknown setting"));
 
   it("names the allowed values for a bad minEffort", () =>
     expectError('{"minEffort":"huge"}', "low, medium, high, xhigh, max"));
@@ -124,6 +131,7 @@ describe("readSettings", () => {
     if (!result.ok) {
       expect(result.error.startsWith(".claude/review-gate.json: ")).toBe(true);
       expect(result.error).not.toContain("\n");
+      expect(result.error).toContain("EISDIR");
     }
   });
 });
