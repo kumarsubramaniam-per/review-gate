@@ -1,0 +1,18 @@
+{
+  "name": "kumarsubramaniam-per",
+  "description": "Claude Code plugins by Kumar Subramaniam",
+  "owner": {
+    "name": "Kumar Subramaniam"
+  },
+  "plugins": [
+    {
+      "name": "review-gate",
+      "description": "Refuses a git push until a local /code-review has passed on the commit.",
+      "version": "0.1.0",
+      "source": "./",
+      "author": {
+        "name": "Kumar Subramaniam"
+      }
+    }
+  ]
+}
