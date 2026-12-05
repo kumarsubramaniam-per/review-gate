@@ -38,3 +38,19 @@ export function makeBareRemote() {
   run(dir, ["init", "-q", "--bare"]);
   return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+// Installs a stand-in `pre-push` hook in a throwaway repo: it runs this folder's check-push.mjs with REVIEW_GATE_DATA
+// set to `dataDir`, as the real hook (installed by setup) does. Worktrees share the repo's hooks folder. core.hooksPath
+// is set locally so a global core.hooksPath on the test machine cannot bypass the stand-in hook.
+export function installTestHook(repoDir: string, dataDir: string) {
+  const hooks = path.join(path.resolve(repoDir, run(repoDir, ["rev-parse", "--git-common-dir"])), "hooks");
+  fs.mkdirSync(hooks, { recursive: true });
+  const checkPush = path.join(import.meta.dirname, "check-push.mjs");
+  const file = path.join(hooks, "pre-push");
+  fs.writeFileSync(
+    file,
+    `#!/bin/sh\nexport REVIEW_GATE_DATA="${dataDir}"\nexec node "${checkPush}" "$@"\n`,
+  );
+  fs.chmodSync(file, 0o755);
+  run(repoDir, ["config", "core.hooksPath", hooks]);
+}
