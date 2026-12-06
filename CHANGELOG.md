@@ -7,7 +7,13 @@ because the plugin relies on undocumented Claude Code internals (see the README'
 
 ## 0.1.0 (unreleased)
 
-Checked against Claude Code 2.1.337 (automated tests; manual end-to-end check pending).
+Checked against Claude Code 2.1.337 on macOS: automated tests, plus a manual end-to-end check (2026-12-05) with
+the plugin installed from a local folder at project scope. Seen working: setup; a push refused without a pass
+record; real `/code-review medium` runs judged and logged as no pass (blocking findings, counts only); the owner's
+waiver and the push after it; `/review-gate:remove --purge`; uninstall (the data folder and its `current` link
+stayed behind, as the README warns). Not seen live: a real review recording a pass (each run found new important
+issues in the sample code), and the `PreToolUse` deny (Claude declined to run the waiver and `--no-verify` on its
+own, so the hook was never reached; both are covered by tests).
 
 ### Added
 
