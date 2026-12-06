@@ -58,14 +58,17 @@ Three things to know up front:
     counts. Anything else (a pull request number, a branch, a path, extra flags) names another target and records no
     pass.
   - The review's findings block must be fenced as lowercase `json`; a block fenced `JSON` is not read.
-  - A new branch made from the default branch and pushed with no new commits of its own is refused: its tip is the
-    default branch's commit, which usually has no pass record (a review on the default branch never records one).
-    Use the waiver.
+  - A branch with no commits of its own, pushed from the default branch, has no pass record of its own unless a
+    review ran on it: its tip is the default branch's commit, and a review on the default branch never records one.
+    The push is refused; the waiver covers it. `/code-review` compares the branch against `origin/HEAD` (observed on
+    Claude Code 2.1.337), so on such a branch it finds nothing of the branch's own to review.
 - **The Bash reminder hook matches command text only.** It stops Claude from running the waiver or
-  `git push --no-verify` in their plain forms. It misses other spellings, such as `sh -c '…'`, `$(…)`,
-  `env git push --no-verify`, a command sent to the background with `&`, a shell alias, or a script file. It can
-  also deny a harmless command that merely contains such a command as text (for example a commit message that
-  quotes `git push --no-verify` after a `;`). The `pre-push` hook is the real check.
+  `git push --no-verify` in their plain forms. The waiver reminder applies everywhere; the `--no-verify` reminder
+  applies only in projects set up with review-gate (where the `pre-push` hook is review-gate's), since elsewhere there
+  is no gate to skip. It misses other spellings, such as `sh -c '…'`, `$(…)`, `env git push --no-verify`, a command
+  after a single `&` (for example `sleep 1 & git push --no-verify`), a shell alias, or a script file. It can also
+  deny a harmless command that merely contains such a command as text, with words after it inside the quotes (for
+  example `git commit -m "x; git push --no-verify now"`). The `pre-push` hook is the real check.
 - **One plugin version at a time per machine.** The `pre-push` hook runs the plugin through a single link (see
   [The `current` link](#the-current-link)). The last plugin version to start a Claude Code session wins that link.
   Records carry `"format": 1`, and a version that meets a format it does not know treats it as no record, so
@@ -155,11 +158,13 @@ is changed.
 | `review gate: could not read git's core.hooksPath setting` | `git config --get core.hooksPath` failed. Check your git config files. |
 | `review gate: could not find the worktree's top folder` | git could not report the worktree's top folder. Run it from a normal checkout. |
 | `review gate: not inside a git repository; run this from the project folder` | As the first row. |
-| `review gate: could not install the hook (<code>)` | A file error, such as `EACCES` (no permission) on the hooks folder or the plugin data folder. |
+| `review gate: could not install the hook (<code>)` | A file error, such as `EACCES` (no permission) on the hooks folder. Nothing was written. |
+| `review gate: installed the pre-push hook at <path>, but could not link the plugin (<error>); start a Claude Code session or re-run /review-gate:setup` | The hook is in place, but the plugin's `current` link could not be made in the data folder (the text in brackets is the first line of the error, such as `EACCES`). Until the link exists, pushes are refused with "review-gate plugin not found". Fix the cause, then start a Claude Code session (which makes the link) or run setup again. |
 | `review gate: usage: setup.mjs --data-dir "<plugin data folder>" (run it through /review-gate:setup)` | The script was run by hand with the wrong arguments. Use `/review-gate:setup`. |
 
-The refusal goes on with `To add the gate by hand, put these lines at the end of <file> …`. The lines look like this
-(setup prints them with your real path):
+Only the two refusals that name a hook you may not touch (a `pre-push` that is not review-gate's, and a
+`core.hooksPath` outside the clone) go on with `To add the gate by hand, put these lines at the end of <file> …`;
+the other messages are one line. The lines look like this (setup prints them with your real path):
 
 ```sh
 REVIEW_GATE_DATA='/home/you/.claude/plugins/data/review-gate-kumarsubramaniam-per'
@@ -271,7 +276,8 @@ Setup and every push refusal print this command with the real path for your mach
 - The reason is required. It is written to the gate's log, so keep it short and free of secrets.
 - If the commit already has a valid pass record, it changes nothing.
 
-If Claude tries to run the waiver, or `git push --no-verify`, the plugin denies the command and tells Claude:
+If Claude tries to run the waiver (anywhere), or `git push --no-verify` (in a project set up with review-gate), the
+plugin denies the command and tells Claude:
 `review gate: the waiver and git push --no-verify are for the owner to run themselves (for example as a ! command); ask the owner instead.`
 Claude should then ask you. (This is a reminder, not a wall; see [Limits](#limits).)
 
@@ -340,7 +346,7 @@ pass and every push is refused. Each error names the file and the problem:
 ## 7. Removing it
 
 Do the steps in this order. The order matters: if the plugin goes first, each project's hook is left behind and
-refuses every push with "review-gate plugin not found".
+refuses every push (with "review-gate plugin not found"), or keeps gating it if the data folder survived.
 
 1. **In each project that uses it**, in Claude Code:
 
@@ -348,7 +354,9 @@ refuses every push with "review-gate plugin not found".
    /review-gate:remove
    ```
 
-   This deletes the `pre-push` hook if review-gate wrote it, and keeps the gate's records. To delete the records too
+   Claude runs `node "<plugin folder>/scripts/remove.mjs" --data-dir "<plugin data folder>"` (plus `--purge` if you
+   asked for it) and shows its output. This deletes the `pre-push` hook if review-gate wrote it, and keeps the gate's
+   records. To delete the records too
    (`<git common dir>/review-gate/`: pass records, start notes and the log), add `--purge`:
 
    ```text
@@ -362,13 +370,16 @@ refuses every push with "review-gate plugin not found".
    | `review gate: removed the pre-push hook at <path>` | Done. |
    | `review gate: no pre-push hook at <path>; nothing to remove there` | Nothing was installed in this clone; fine. |
    | `review gate: deleted the gate's records at <path>` | With `--purge`: the records folder is gone. |
+   | `review gate: no records at <path>; nothing to delete there` | With `--purge`: this clone had no records folder; fine. |
    | `review gate: <path> is not a hook review-gate wrote (or is a symlink); left untouched (take the gate's lines out of it by hand)` | If you added the gate's three lines to your own hook, take them out yourself. |
    | `review gate: git's core.hooksPath (<value>) points outside this clone's git folder; not writing a hook there` | Same check as setup. Setup never wrote a hook there; if you added the gate's lines to a hook in that folder by hand, take them out by hand. |
+   | `review gate: could not read git's core.hooksPath setting` | `git config --get core.hooksPath` failed. Check your git config files. |
+   | `review gate: could not find the worktree's top folder` | git could not report the worktree's top folder. Run it from a normal checkout. |
    | `review gate: not inside a git worktree; run /review-gate:remove from the project folder` | Open Claude Code in the project folder and run it again. |
    | `review gate: could not remove (<code>)` | A file error, such as `EACCES` (no permission). |
-   | `review gate: usage: remove.mjs [--purge] (run it through /review-gate:remove)` | The script was run by hand with the wrong arguments. Use `/review-gate:remove`. |
+   | `review gate: usage: remove.mjs [--data-dir "<plugin data folder>"] [--purge] (run it through /review-gate:remove)` | The script was run by hand with the wrong arguments. Use `/review-gate:remove`. |
 
-   After a successful run it lists the remaining steps below.
+   After a successful run it lists the next steps, the ones below, naming this machine's data folder in the last.
 
 2. **Uninstall the plugin:**
 
@@ -436,9 +447,9 @@ is `./`, the repository itself. That is why the install line is `review-gate@kum
 | Event | Script | What it does |
 |---|---|---|
 | `SessionStart` | `on-session-start.mjs` | Points the `current` link at this plugin version. Prints nothing. |
-| `SubagentStart` | `on-agent-start.mjs` | Writes a *start note* for every agent: its commit, branch, and whether the tree is clean. Prints nothing. |
+| `SubagentStart` | `on-agent-start.mjs` | Writes a *start note* for every agent: the folder it runs in, its commit, branch, and whether the tree is clean. Prints nothing. |
 | `SubagentStop` | `on-agent-stop.mjs` | If the agent was a `/code-review`, judges it and writes a pass record on a pass. Shows one line to the user. |
-| `PreToolUse`, matcher `Bash` | `on-bash.mjs` | Denies a Bash command that runs the waiver or `git push --no-verify`. Prints nothing for any other command. |
+| `PreToolUse`, matcher `Bash` | `on-bash.mjs` | Denies a Bash command that runs the waiver, or `git push --no-verify` in a project whose `pre-push` hook is review-gate's. Prints nothing for any other command. |
 
 Each entry looks like this:
 
@@ -465,7 +476,8 @@ Code shows to the user:
 { "systemMessage": "review gate: pass recorded for 1a2b3c4" }
 ```
 
-`on-bash.mjs` gets the command Claude wants to run in `tool_input.command`, and denies it with:
+`on-bash.mjs` gets the command Claude wants to run in `tool_input.command` and the folder it runs in in `cwd`, and
+denies it with:
 
 ```json
 {
@@ -479,9 +491,9 @@ Code shows to the user:
 
 These hooks run in **every** session where the plugin is enabled, in any folder, including projects that never ran
 setup. So every hook script always exits 0, says nothing about agents or commands that are not its business, and
-treats bad input as "nothing to do". A side effect: start notes, and pass records for reviews, are written in the
-git folder of any repository where you use Claude Code with the plugin enabled; they do nothing until a project has
-the `pre-push` hook.
+treats bad input as "nothing to do". A side effect: in a repository that never ran setup, a `/code-review` still
+prints its `review gate: …` line, and start notes, pass records and log lines are still written in that repository's
+git folder. This is harmless: nothing reads them until the project has the `pre-push` hook.
 
 Two small habits worth copying: hook scripts write their output with `fs.writeSync`, because `process.exit` right
 after an asynchronous write to a pipe can lose the output; and they never print file content or review text.
@@ -496,7 +508,7 @@ after an asynchronous write to a pipe can lose the output; and they never print 
 | In skill text | Filled in before Claude reads it | Filled in before Claude reads it |
 | In Bash commands Claude runs | No | No |
 
-That last row is why the setup skill passes the data folder on the command line, already filled in:
+That last row is why the setup and remove skills pass the data folder on the command line, already filled in:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/setup.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}"`.
 
 The root's path shape also differs by install kind: from GitHub it is a copy under `~/.claude/plugins/cache/`; from
@@ -509,7 +521,7 @@ copy. Nothing in the plugin works out one folder from the other's path.
 
 A plugin's skills appear as `/<plugin>:<skill>`, so `skills/setup/SKILL.md` is `/review-gate:setup`. Both skills set
 `disable-model-invocation: true` in their front matter, so only you can start them; Claude cannot decide to run them
-on its own. Their `allowed-tools` line pre-approves only the exact script command each skill runs, and the skill text
+on its own. Their `allowed-tools` line pre-approves only their own script, and the skill text
 tells Claude to show the output and stop if the script refuses, never to work around it.
 
 ### The `current` link
@@ -550,7 +562,7 @@ The second line is the marker that setup and remove use to recognise their own h
 You are on `feature/add-search`, everything committed, and you type `/code-review medium`.
 
 1. Claude Code starts the review as an agent. `SubagentStart` runs `on-agent-start.mjs`, which writes
-   `<git common dir>/review-gate/starts/<agent id>.json`: format, commit, branch, clean or not.
+   `<git common dir>/review-gate/starts/<agent id>.json`: format, the folder it ran in, commit, branch, clean or not.
 2. The review finishes. `SubagentStop` runs `on-agent-stop.mjs`. It reads `<transcript>.forked-skill.json` to see
    that this agent was `code-review` and at which effort; any other agent's start note is deleted and the script
    stops there.
@@ -576,8 +588,9 @@ You run `git push -u origin feature/add-search`.
 ### What the log holds
 
 `<git common dir>/review-gate/log.jsonl` holds one JSON line per review, push and waiver: time, ids, commits, branch
-names, efforts, finding counts, reason codes, the first line of Claude Code's review instructions (to compare with
-the recorded effort), and the owner's waiver reason. Never review text, code or file content.
+names, efforts, finding counts, reason codes and the owner's waiver reason. Never review text, code or file content.
+Start notes also keep the folder path the agent ran in, which is needed to check the tree again when the review
+finishes.
 
 ## 9. Troubleshooting
 
