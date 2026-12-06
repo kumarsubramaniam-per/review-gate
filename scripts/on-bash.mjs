@@ -59,7 +59,7 @@ function isNoVerify(word) {
 
 // Options git takes before the subcommand whose value is the next word, such as `-C <dir>`. The subcommand search
 // skips the value too, so `git --git-dir .git push` finds push and not `.git`.
-const TAKES_VALUE = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+const TAKES_VALUE = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"];
 
 // `git … push … --no-verify`: the git subcommand is push, and --no-verify (or a start of it) is one of its words.
 // Returns null for anything else, or the list of `-C <dir>` folders given before push (empty when there are none),

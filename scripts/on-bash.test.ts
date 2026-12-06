@@ -195,6 +195,18 @@ describe("on-bash.mjs script", () => {
     expect(denied(result.stdout)).toBe(true);
   });
 
+  it("denies git push --no-verify after --config-env (value as a separate word or joined) in a set-up repo", () => {
+    const r = repo(true);
+    for (const command of [
+      "git --config-env core.x=V push --no-verify",
+      "git --config-env=core.x=V push --no-verify",
+    ]) {
+      const result = runHook(bashInput(command, r.dir));
+      expect(result.status).toBe(0);
+      expect(denied(result.stdout)).toBe(true);
+    }
+  });
+
   it("follows -C to a set-up repo when the hook runs in a folder that is not a git repo", () => {
     const r = repo(true);
     const dir = tempDir();

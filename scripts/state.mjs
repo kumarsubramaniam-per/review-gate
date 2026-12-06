@@ -40,7 +40,11 @@ export function snapshot(cwd) {
 // git does not know it: guessing a name such as "main" could let a review of the real default branch pass.
 export function defaultBranch(cwd) {
   try {
-    return git(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//, "") || null;
+    // No --short: it would print "origin/main" as "remotes/origin/main" when a local branch is also named origin/main.
+    const ref = git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD"]);
+    const prefix = "refs/remotes/origin/";
+    if (!ref.startsWith(prefix)) return null; // points somewhere unexpected: treat as unknown
+    return ref.slice(prefix.length) || null;
   } catch {
     return null;
   }

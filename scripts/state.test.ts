@@ -109,6 +109,38 @@ describe("defaultBranch", () => {
     r.run(["remote", "set-head", "origin", "feature"]);
     expect(defaultBranch(r.dir)).toBe("feature");
   });
+
+  // Isolated from the owner's git config, as git's name shortening can depend on settings.
+  const isolated = () => {
+    const saved = { g: process.env.GIT_CONFIG_GLOBAL, n: process.env.GIT_CONFIG_NOSYSTEM };
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-gitconfig-")), "gitconfig");
+    fs.writeFileSync(file, "");
+    process.env.GIT_CONFIG_GLOBAL = file;
+    process.env.GIT_CONFIG_NOSYSTEM = "1";
+    cleanups.push(() => {
+      fs.rmSync(path.dirname(file), { recursive: true, force: true });
+      for (const [k, v] of [["GIT_CONFIG_GLOBAL", saved.g], ["GIT_CONFIG_NOSYSTEM", saved.n]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+  };
+
+  it("still reads main when a local branch is literally named origin/main", () => {
+    isolated();
+    const r = repo();
+    r.run(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    r.run(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    r.run(["branch", "origin/main"]);
+    expect(defaultBranch(r.dir)).toBe("main");
+  });
+
+  it("is null when origin's HEAD points outside refs/remotes/origin/", () => {
+    isolated();
+    const r = repo();
+    r.run(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/feature"]);
+    expect(defaultBranch(r.dir)).toBeNull();
+  });
 });
 
 describe("stateDir", () => {
