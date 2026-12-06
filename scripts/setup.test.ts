@@ -111,6 +111,26 @@ describe("setup.mjs", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("#!/bin/sh\necho someone else's hook\n");
   });
 
+  it("refuses a pre-push symlink, dangling or pointing at a marked hook, and leaves the link as it was", () => {
+    const r = repo();
+    const file = hookFile(r.dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const missing = path.join(tempDir(), "not-there-yet");
+    fs.symlinkSync(missing, file);
+    expect(setup(r.dir, ["--data-dir", tempDir()]).status).toBe(1);
+    expect(fs.readlinkSync(file)).toBe(missing);
+
+    const marked = path.join(tempDir(), "pre-push");
+    fs.writeFileSync(marked, `#!/bin/sh\n${MARKER}\n`);
+    fs.rmSync(file);
+    fs.symlinkSync(marked, file);
+    const result = setup(r.dir, ["--data-dir", tempDir()]);
+    expect(result.status).toBe(1);
+    expect(result.stderr.split("\n")[0]).toMatch(/^review gate: /);
+    expect(fs.readlinkSync(file)).toBe(marked);
+    expect(fs.readFileSync(marked, "utf8")).toBe(`#!/bin/sh\n${MARKER}\n`);
+  });
+
   it("refuses core.hooksPath=.githooks and writes nothing", () => {
     const r = repo();
     r.run(["config", "core.hooksPath", ".githooks"]);
@@ -274,6 +294,26 @@ describe("remove.mjs", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/^review gate: [^\n]+\n$/);
     expect(fs.readFileSync(file, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+  });
+
+  it("refuses a pre-push symlink, dangling or pointing at a marked hook, and leaves the link", () => {
+    const r = repo();
+    const file = hookFile(r.dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const missing = path.join(tempDir(), "not-there-yet");
+    fs.symlinkSync(missing, file);
+    const dangling = remove(r.dir);
+    expect(dangling.status).toBe(1);
+    expect(dangling.stderr).toMatch(/^review gate: [^\n]+\n$/);
+    expect(fs.readlinkSync(file)).toBe(missing);
+
+    const marked = path.join(tempDir(), "pre-push");
+    fs.writeFileSync(marked, `#!/bin/sh\n${MARKER}\n`);
+    fs.rmSync(file);
+    fs.symlinkSync(marked, file);
+    expect(remove(r.dir).status).toBe(1);
+    expect(fs.readlinkSync(file)).toBe(marked);
+    expect(fs.existsSync(marked)).toBe(true);
   });
 
   it("says so when there is no hook, and succeeds", () => {

@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readSettings, SETTINGS_FILE } from "./config.mjs";
-import { chainInstructions, hooksDir, isOurHook, prePushScript } from "./hook-file.mjs";
+import { chainInstructions, hookState, hooksDir, prePushScript } from "./hook-file.mjs";
 import { linkCurrent } from "./paths.mjs";
 import { waiverCommand } from "./push.mjs";
 import { tempName, worktreeRoot } from "./state.mjs";
@@ -40,8 +40,9 @@ if (!hooks.ok) refuse(hooks.error, chainInstructions(dataDir, "the pre-push hook
 const file = path.join(hooks.dir, "pre-push");
 
 try {
-  if (fs.existsSync(file) && !isOurHook(file)) {
-    refuse(`${file} exists and was not written by review-gate; left untouched`, chainInstructions(dataDir, file));
+  // Only a missing hook or our own plain file may be (re)written; a symlink or anyone else's hook is left alone.
+  if (hookState(file) === "foreign") {
+    refuse(`${file} is not a hook review-gate wrote (or is a symlink); left untouched`, chainInstructions(dataDir, file));
   }
   // Write under a temp name and rename, so a push running now sees the old hook or the new one, never half of one.
   fs.mkdirSync(hooks.dir, { recursive: true });

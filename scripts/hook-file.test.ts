@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { hooksDir, MARKER, prePushScript, shellQuote } from "./hook-file.mjs"; // types from hook-file.d.mts
+import { hookState, hooksDir, MARKER, prePushScript, shellQuote } from "./hook-file.mjs"; // types from hook-file.d.mts
 import { makeRepo } from "./test-repo";
 
 // Tests for the pre-push hook's text and for finding the hooks folder. Git repos are throwaway ones under the OS
@@ -78,6 +78,29 @@ describe("prePushScript", () => {
     const file = path.join(tempDir(), "pre-push");
     fs.writeFileSync(file, prePushScript("/a b/it's"));
     expect(spawnSync("sh", ["-n", file]).status).toBe(0);
+  });
+});
+
+describe("hookState", () => {
+  it("is absent, ours or foreign; any symlink is foreign, since setup only writes plain files", () => {
+    const dir = tempDir();
+    const file = path.join(dir, "pre-push");
+    expect(hookState(file)).toBe("absent");
+    fs.writeFileSync(file, prePushScript("/data"));
+    expect(hookState(file)).toBe("ours");
+    fs.writeFileSync(file, "#!/bin/sh\nexit 0\n");
+    expect(hookState(file)).toBe("foreign");
+    fs.rmSync(file);
+    fs.symlinkSync(path.join(dir, "not-there-yet"), file);
+    expect(hookState(file)).toBe("foreign");
+    const marked = path.join(dir, "marked");
+    fs.writeFileSync(marked, prePushScript("/data"));
+    fs.rmSync(file);
+    fs.symlinkSync(marked, file);
+    expect(hookState(file)).toBe("foreign");
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    expect(hookState(file)).toBe("foreign");
   });
 });
 

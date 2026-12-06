@@ -7,7 +7,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { hooksDir, isOurHook } from "./hook-file.mjs";
+import { hookState, hooksDir } from "./hook-file.mjs";
 import { stateDir, worktreeRoot } from "./state.mjs";
 
 const out = (text) => fs.writeSync(1, `${text}\n`);
@@ -34,13 +34,15 @@ if (!hooks.ok) refuse(hooks.error);
 const file = path.join(hooks.dir, "pre-push");
 
 try {
-  if (!fs.existsSync(file)) {
+  // A symlink counts as someone else's hook (see hookState), even a dangling one.
+  const state = hookState(file);
+  if (state === "absent") {
     out(`review gate: no pre-push hook at ${file}; nothing to remove there`);
-  } else if (isOurHook(file)) {
+  } else if (state === "ours") {
     fs.rmSync(file);
     out(`review gate: removed the pre-push hook at ${file}`);
   } else {
-    refuse(`${file} was not written by review-gate; left untouched (take the gate's lines out of it by hand)`);
+    refuse(`${file} is not a hook review-gate wrote (or is a symlink); left untouched (take the gate's lines out of it by hand)`);
   }
 
   if (purge) {

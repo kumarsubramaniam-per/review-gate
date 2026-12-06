@@ -41,17 +41,20 @@ export function prePushScript(dataDir) {
   ].join("\n");
 }
 
-// Is the file at `file` a hook we wrote? Returns false for a missing file; throws if it cannot be read (a folder in
-// its place, no permission), so callers fail closed.
-export function isOurHook(file) {
-  let text;
+// What is at the hook's path: "absent" (nothing at all), "ours" (a plain file whose second line is MARKER) or
+// "foreign" (anything else). lstat looks at the path itself without following a link, so a symlink, even a dangling
+// one or one to a marked file, is foreign: setup only ever writes a plain file, and a link may be a hook manager's.
+// Throws if the path cannot be examined or read (no permission, say), so callers fail closed.
+export function hookState(file) {
+  let stat;
   try {
-    text = fs.readFileSync(file, "utf8");
+    stat = fs.lstatSync(file);
   } catch (error) {
-    if (error.code === "ENOENT") return false;
+    if (error.code === "ENOENT") return "absent";
     throw error;
   }
-  return text.split("\n")[1] === MARKER;
+  if (!stat.isFile()) return "foreign";
+  return fs.readFileSync(file, "utf8").split("\n")[1] === MARKER ? "ours" : "foreign";
 }
 
 // How to add the gate to a hook we may not touch: the lines for its end. Used in refusals; the person decides.
