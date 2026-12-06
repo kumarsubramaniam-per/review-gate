@@ -15,6 +15,19 @@ stayed behind, as the README warns). Not seen live: a real review recording a pa
 issues in the sample code), and the `PreToolUse` deny (Claude declined to run the waiver and `--no-verify` on its
 own, so the hook was never reached; both are covered by tests).
 
+### Changed after the first `/code-review` (2026-12-05)
+
+- No pass is recorded when git does not know the remote's default branch (`origin/HEAD` missing); the reason says to
+  run `git remote set-head origin --auto`. The plugin no longer assumes `main`.
+- A push re-checks each review record against the current `minEffort` and `blockOn`; a record made under laxer
+  settings, or with its effort or counts missing, no longer counts (`pass record does not meet the current
+  settings`). The owner's waiver is unaffected, and it replaces such a record.
+- `/review-gate:setup` refuses when the data folder's `current` is not a link the plugin made (it is never deleted).
+- The Bash reminder also catches git's shortened spellings of `--no-verify` (`--no-verif`, `--no-v`) and
+  `--no-verify=…`.
+- Setup and remove refuse a `core.hooksPath` of the form `~user/`, which they cannot check.
+- `/review-gate:remove` treats an empty `--data-dir` as not given.
+
 ### Added
 
 - A git `pre-push` check that refuses a push unless the commit at the tip of every pushed ref has a pass record: a

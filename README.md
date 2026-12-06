@@ -51,9 +51,11 @@ Three things to know up front:
   (`description`, the command as typed); and the review's final message ending in a fenced `json` list of findings,
   each with a `severity` of `important`, `pre_existing` or `nit`. If any of these change, the review is not
   recognised or not read, no pass is recorded, and pushes are refused.
-- **Four known gaps, kept on purpose** (each fails closed):
-  - The default branch is read from `origin/HEAD`. If that is missing (for example, a repo that was never cloned
-    from a remote), the plugin assumes `main`. Run `git remote set-head origin --auto` to set it.
+- **No pass without a known default branch.** The default branch is read from `origin/HEAD`. If git does not know
+  it (for example, a repo that was never cloned from a remote, or whose remote was added by hand), no review records a
+  pass, with the reason `git does not know the remote's default branch; run: git remote set-head origin --auto`. Run
+  that command (it asks the remote), then review again. The plugin does not guess a name such as `main`.
+- **Three known gaps, kept on purpose** (each fails closed):
   - Only a review typed exactly as `/code-review`, or `/code-review` plus one effort word (`/code-review high`),
     counts. Anything else (a pull request number, a branch, a path, extra flags) names another target and records no
     pass.
@@ -63,12 +65,15 @@ Three things to know up front:
     The push is refused; the waiver covers it. `/code-review` compares the branch against `origin/HEAD` (observed on
     Claude Code 2.1.337), so on such a branch it finds nothing of the branch's own to review.
 - **The Bash reminder hook matches command text only.** It stops Claude from running the waiver or
-  `git push --no-verify` in their plain forms. The waiver reminder applies everywhere; the `--no-verify` reminder
-  applies only in projects set up with review-gate (where the `pre-push` hook is review-gate's), since elsewhere there
-  is no gate to skip. It misses other spellings, such as `sh -c '…'`, `$(…)`, `env git push --no-verify`, a command
-  after a single `&` (for example `sleep 1 & git push --no-verify`), a shell alias, or a script file. It can also
-  deny a harmless command that merely contains such a command as text, with words after it inside the quotes (for
-  example `git commit -m "x; git push --no-verify now"`). The `pre-push` hook is the real check.
+  `git push --no-verify` in their plain forms, including git's shortened spellings of the option (`--no-verif`, `--no-v`, and a
+  `--no-verify=…` form). The waiver reminder applies everywhere. The `--no-verify` reminder applies in projects set up
+  with review-gate (where the `pre-push` hook is review-gate's), and also where the hook cannot tell, such as a repo
+  whose git hooks folder (`core.hooksPath`) is outside the clone: there doubt leans to the reminder. In other repos
+  there is no gate to skip, so it lets the command through. It misses other spellings, such as `sh -c '…'`, `$(…)`,
+  `env git push --no-verify`, a command after a single `&` (for example `sleep 1 & git push --no-verify`), a shell
+  alias, or a script file. It can also deny a harmless command that merely contains such a command as text, with words
+  after it inside the quotes (for example `git commit -m "x; git push --no-verify now"`). The `pre-push` hook is the
+  real check.
 - **One plugin version at a time per machine.** The `pre-push` hook runs the plugin through a single link (see
   [The `current` link](#the-current-link)). The last plugin version to start a Claude Code session wins that link.
   Records carry `"format": 1`, and a version that meets a format it does not know treats it as no record, so
@@ -159,6 +164,8 @@ is changed.
 | `review gate: could not find the worktree's top folder` | git could not report the worktree's top folder. Run it from a normal checkout. |
 | `review gate: not inside a git repository; run this from the project folder` | As the first row. |
 | `review gate: could not install the hook (<code>)` | A file error, such as `EACCES` (no permission) on the hooks folder. Nothing was written. |
+| `review gate: core.hooksPath uses ~user/, which setup cannot check; set it to an absolute path or unset it` | git's `core.hooksPath` starts with `~name/` (another user's home folder, as git reads it). Setup cannot work out that folder, so it cannot tell whether it is inside the clone. Set `core.hooksPath` to an absolute path (or `~/…` for your own home), or unset it. |
+| `review gate: <data folder>/current is not a link the plugin made; move it away and run /review-gate:setup again` | The hook was written, but the plugin's data folder holds a `current` folder or file that the plugin did not make, and it never deletes what it did not make. Move it somewhere else, then run setup again. Until then, pushes may be refused with "review-gate plugin not found". |
 | `review gate: installed the pre-push hook at <path>, but could not link the plugin (<error>); start a Claude Code session or re-run /review-gate:setup` | The hook is in place, but the plugin's `current` link could not be made in the data folder (the text in brackets is the first line of the error, such as `EACCES`). Until the link exists, pushes are refused with "review-gate plugin not found". Fix the cause, then start a Claude Code session (which makes the link) or run setup again. |
 | `review gate: usage: setup.mjs --data-dir "<plugin data folder>" (run it through /review-gate:setup)` | The script was run by hand with the wrong arguments. Use `/review-gate:setup`. |
 
@@ -220,6 +227,7 @@ These appear in Claude Code when a `/code-review` finishes. Other agents are ign
 | `the checked-out commit changed while the review ran` | You committed or switched commits during the review. Review again. |
 | `the review ran on the default branch` | Reviews on the default branch never pass. Create a feature branch and review there. |
 | `the review ran on a detached HEAD` | Check out a branch and review again. |
+| `git does not know the remote's default branch; run: git remote set-head origin --auto` | git has no `origin/HEAD`, so the gate cannot tell a feature branch from the default branch. Run that command (it needs the remote to be reachable), then review again. |
 | `the review ran below the project's minimum effort` | Review again at the project's `minEffort` or higher, e.g. `/code-review high`. |
 | `the review's effort level could not be read` | Claude Code did not record a known effort. Give one explicitly, e.g. `/code-review medium`. If it keeps happening, Claude Code's internals may have changed (see [Limits](#limits)). |
 | `the review was launched with a target or extra arguments (only /code-review [effort] counts)` | Run `/code-review` with at most one effort word and nothing else. |
@@ -248,6 +256,16 @@ Run /code-review (medium or higher) on a clean, committed branch, or have the ow
 The `last review:` part uses the reasons listed under "After a review", plus `the project's .claude/review-gate.json is invalid`
 (see [Settings errors](#settings-errors)). It is left out when no review of that commit was logged.
 
+A commit whose review record no longer meets the project's settings (see [Settings](#6-settings)) is listed as:
+
+```text
+  1a2b3c4 (refs/heads/feature/add-search): pass record does not meet the current settings (.claude/review-gate.json)
+```
+
+The review was recorded under laxer settings: for example at `medium` before `minEffort` was raised to `high`, or
+with a `pre_existing` finding before `blockOn` included `pre_existing`. Review again under the current settings, or
+use the waiver.
+
 What to do: fix whatever the reason says, run `/code-review` again, and push. Or, if you are the owner and decide
 the commit should go anyway, use the waiver (below).
 
@@ -274,10 +292,11 @@ Setup and every push refusal print this command with the real path for your mach
 - It waives the commit you have checked out, so check out the branch you want to push first.
 - The working tree must be clean.
 - The reason is required. It is written to the gate's log, so keep it short and free of secrets.
-- If the commit already has a valid pass record, it changes nothing.
+- If the commit already has a pass record that a push would accept (under the current settings), it changes nothing.
+  A review record that the current settings no longer accept is replaced by the waiver.
 
-If Claude tries to run the waiver (anywhere), or `git push --no-verify` (in a project set up with review-gate), the
-plugin denies the command and tells Claude:
+If Claude tries to run the waiver (anywhere), or `git push --no-verify` (in a project set up with review-gate, or
+where that cannot be told; see [Limits](#limits)), the plugin denies the command and tells Claude:
 `review gate: the waiver and git push --no-verify are for the owner to run themselves (for example as a ! command); ask the owner instead.`
 Claude should then ask you. (This is a reminder, not a wall; see [Limits](#limits).)
 
@@ -322,6 +341,12 @@ without it the defaults apply. An example:
 
 The settings are read from the top folder of the worktree: the one being reviewed when a review finishes, and the
 one being pushed from when you push.
+
+**Review records are checked again at push time.** A review's pass record keeps its effort and finding counts, and
+a push checks them against the settings in force then: a review below the current `minEffort`, or with any finding
+of a severity now in `blockOn`, no longer counts, and the push is refused (`pass record does not meet the current
+settings`). A record with its effort or counts missing or unreadable does not count either. The owner's waiver is
+not affected.
 
 **Commit this file.** These are the team's rules for the project, not one person's preferences, so everyone who
 pushes should see the same ones. (This differs on purpose from the convention in Anthropic's plugin guides of a
@@ -374,6 +399,7 @@ refuses every push (with "review-gate plugin not found"), or keeps gating it if 
    | `review gate: <path> is not a hook review-gate wrote (or is a symlink); left untouched (take the gate's lines out of it by hand)` | If you added the gate's three lines to your own hook, take them out yourself. |
    | `review gate: git's core.hooksPath (<value>) points outside this clone's git folder; not writing a hook there` | Same check as setup. Setup never wrote a hook there; if you added the gate's lines to a hook in that folder by hand, take them out by hand. |
    | `review gate: could not read git's core.hooksPath setting` | `git config --get core.hooksPath` failed. Check your git config files. |
+   | `review gate: core.hooksPath uses ~user/, which setup cannot check; set it to an absolute path or unset it` | Same check as setup: set `core.hooksPath` to an absolute path, or unset it, then run remove again. |
    | `review gate: could not find the worktree's top folder` | git could not report the worktree's top folder. Run it from a normal checkout. |
    | `review gate: not inside a git worktree; run /review-gate:remove from the project folder` | Open Claude Code in the project folder and run it again. |
    | `review gate: could not remove (<code>)` | A file error, such as `EACCES` (no permission). |
@@ -449,7 +475,7 @@ is `./`, the repository itself. That is why the install line is `review-gate@kum
 | `SessionStart` | `on-session-start.mjs` | Points the `current` link at this plugin version. Prints nothing. |
 | `SubagentStart` | `on-agent-start.mjs` | Writes a *start note* for every agent: the folder it runs in, its commit, branch, and whether the tree is clean. Prints nothing. |
 | `SubagentStop` | `on-agent-stop.mjs` | If the agent was a `/code-review`, judges it and writes a pass record on a pass. Shows one line to the user. |
-| `PreToolUse`, matcher `Bash` | `on-bash.mjs` | Denies a Bash command that runs the waiver, or `git push --no-verify` in a project whose `pre-push` hook is review-gate's. Prints nothing for any other command. |
+| `PreToolUse`, matcher `Bash` | `on-bash.mjs` | Denies a Bash command that runs the waiver, or `git push --no-verify` (or a shortened spelling such as `--no-verif`) in a project whose `pre-push` hook is review-gate's or where that cannot be told (see [Limits](#limits)). Prints nothing for any other command. |
 
 Each entry looks like this:
 
@@ -582,7 +608,8 @@ You run `git push -u origin feature/add-search`.
 2. The hook checks for `node` and the `current` link, then runs `check-push.mjs`.
 3. `check-push.mjs` reads the settings (an invalid file refuses), skips the check if `gateEveryone` is `false` and the
    push is not from Claude Code, then looks for `passed/<commit>.json` for the tip of each pushed ref. A record
-   counts only if its `format` is `1`, its `kind` is `review` or `waiver`, and its `commit` matches.
+   counts only if its `format` is `1`, its `kind` is `review` or `waiver`, and its `commit` matches; a review
+   record must also meet the current `minEffort` and `blockOn` (see [Settings](#6-settings)).
 4. All found: exit 0 and git pushes. Any missing: it prints the refusal, exits 1, and git stops the push.
 
 ### What the log holds
