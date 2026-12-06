@@ -15,7 +15,7 @@ stayed behind, as the README warns). Not seen live: a real review recording a pa
 issues in the sample code), and the `PreToolUse` deny (Claude declined to run the waiver and `--no-verify` on its
 own, so the hook was never reached; both are covered by tests).
 
-### Changed after the first `/code-review` (2026-12-05)
+### Changed after code review (2026-12-05)
 
 - No pass is recorded when git does not know the remote's default branch (`origin/HEAD` missing); the reason says to
   run `git remote set-head origin --auto`. The plugin no longer assumes `main`.
@@ -27,6 +27,16 @@ own, so the hook was never reached; both are covered by tests).
   `--no-verify=…`.
 - Setup and remove refuse a `core.hooksPath` of the form `~user/`, which they cannot check.
 - `/review-gate:remove` treats an empty `--data-dir` as not given.
+- The clean-tree check spells out `--untracked-files=normal --ignore-submodules=none`, so git config
+  (`status.showUntrackedFiles=no`, `diff.ignoreSubmodules`) can no longer hide stray files from it.
+- A pass record stands once written, even if a later review of the same commit fails; documented as deliberate in the
+  README's Limits, with how to gate a commit again.
+- Start notes pruned after 7 days and a review resumed after that: documented as a known gap in the README's Limits.
+- The Bash reminder follows `git -C <dir>` (several in order, and a leading `~`) to the repo the push runs in; a `-C`
+  folder it cannot follow (a shell variable or substitution) is denied.
+- The Bash reminder skips the value after `--git-dir`, `--work-tree` and `--namespace` when finding git's
+  subcommand, so `git --git-dir .git push --no-verify` is caught. `git -c core.hooksPath=… push` is listed in the
+  README's Limits as a bypass it does not catch.
 
 ### Added
 

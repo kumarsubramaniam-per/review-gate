@@ -229,6 +229,14 @@ a shared temp file name in `writeJson`; the default branch assumed to be `main` 
 matching of the recorded command and a lowercase `json` fence; a new branch pushed from the default branch with no
 new commits is refused (needs a waiver).
 
+Added after the plugin's code review (2026-12-05), also kept by the owner's choice and documented in the README's
+limits:
+- A pass record stands once written; a later failing review of the same commit does not cancel it. Deliberate:
+  `/code-review` findings vary between runs (seen in the manual check), so cancelling would make the same commit flip
+  between pushable and not. To re-gate a commit, delete `<git common dir>/review-gate/passed/<commit>.json` or amend.
+- Start notes are pruned after 7 days; if a review agent is resumed after that and HEAD has moved, the resumed review
+  may be judged against the newer commit (not observed; relies on Claude Code firing `SubagentStart` on resume).
+
 ## Left to the builder
 
 File names inside `scripts/`; message wording; whether `commands/` or `skills/` hosts the two commands (whichever

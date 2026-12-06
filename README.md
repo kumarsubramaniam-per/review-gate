@@ -71,9 +71,19 @@ Three things to know up front:
   whose git hooks folder (`core.hooksPath`) is outside the clone: there doubt leans to the reminder. In other repos
   there is no gate to skip, so it lets the command through. It misses other spellings, such as `sh -c '…'`, `$(…)`,
   `env git push --no-verify`, a command after a single `&` (for example `sleep 1 & git push --no-verify`), a shell
-  alias, or a script file. It can also deny a harmless command that merely contains such a command as text, with words
+  alias, a script file, or `git -c core.hooksPath=… push` (which runs another hooks folder, so the gate's `pre-push`
+  never runs). It follows `-C <dir>` (several in order, and a leading `~`) to judge the repo the push runs in; a `-C`
+  folder given as a shell variable or substitution cannot be followed, so it is denied. It can also deny a harmless command that merely contains such a command as text, with words
   after it inside the quotes (for example `git commit -m "x; git push --no-verify now"`). The `pre-push` hook is the
   real check.
+- **A pass record stands once written.** A later review of the same commit that finds blocking issues does not
+  cancel it. This is deliberate: `/code-review`'s findings vary from run to run (seen in the manual check), so
+  cancelling would make the same commit flip between pushable and not. To gate a commit again, delete its record,
+  `<git common dir>/review-gate/passed/<commit>.json` (`git rev-parse --git-common-dir` prints the folder), or amend
+  the commit.
+- **Start notes are pruned after 7 days.** If a review agent is resumed after that and HEAD has moved meanwhile, the
+  resumed review may be judged against the newer commit. Not observed; it relies on Claude Code firing
+  `SubagentStart` again on resume.
 - **One plugin version at a time per machine.** The `pre-push` hook runs the plugin through a single link (see
   [The `current` link](#the-current-link)). The last plugin version to start a Claude Code session wins that link.
   Records carry `"format": 1`, and a version that meets a format it does not know treats it as no record, so
