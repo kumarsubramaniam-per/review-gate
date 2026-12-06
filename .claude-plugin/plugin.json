@@ -1,0 +1,18 @@
+{
+  "name": "review-gate",
+  "description": "Refuses a git push until a local /code-review has passed on the commit.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Kumar Subramaniam"
+  },
+  "homepage": "https://github.com/kumarsubramaniam-per/review-gate",
+  "repository": "https://github.com/kumarsubramaniam-per/review-gate",
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "git",
+    "pre-push",
+    "hooks",
+    "quality-gate"
+  ]
+}
