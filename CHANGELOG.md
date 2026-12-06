@@ -27,6 +27,8 @@ own, so the hook was never reached; both are covered by tests).
   `--no-verify=…`.
 - Setup and remove refuse a `core.hooksPath` of the form `~user/`, which they cannot check.
 - `/review-gate:remove` treats an empty `--data-dir` as not given.
+- The branch name is read from the full ref (`refs/heads/…`), so a tag with the same name as the branch (git then
+  prints `heads/main`) can no longer hide a review of the default branch.
 - The clean-tree check spells out `--untracked-files=normal --ignore-submodules=none`, so git config
   (`status.showUntrackedFiles=no`, `diff.ignoreSubmodules`) can no longer hide stray files from it.
 - The default branch is read from the full ref `refs/remotes/origin/HEAD`, so a local branch named `origin/main` no

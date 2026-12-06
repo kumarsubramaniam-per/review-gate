@@ -21,7 +21,11 @@ export function snapshot(cwd) {
   const head = git(cwd, ["rev-parse", "HEAD"]);
   let branch = null;
   try {
-    branch = git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) || null;
+    // No --short: when a tag has the branch's name, git prints the short form as "heads/main", which would never
+    // equal the default branch's name. Read the full ref and strip the prefix, as defaultBranch() does.
+    const ref = git(cwd, ["symbolic-ref", "-q", "HEAD"]);
+    const prefix = "refs/heads/";
+    branch = ref.startsWith(prefix) ? ref.slice(prefix.length) || null : null; // anything else: treat as unknown
   } catch {
     branch = null; // detached HEAD: symbolic-ref exits non-zero
   }

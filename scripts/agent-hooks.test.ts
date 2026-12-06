@@ -166,6 +166,16 @@ describe("a code-review agent", () => {
     expect(readLog(r.dir)).toContain('"reason":"unknown-default-branch"');
   });
 
+  it("records no pass for the default branch even when a tag has the same name", () => {
+    const r = repo(); // origin/HEAD is main
+    r.run(["branch", "-m", "main"]); // origin/main is a remote ref, so the local name is free
+    r.run(["tag", "main"]); // makes git print the branch as "heads/main" with --short
+    const { stop } = review(r.dir, fakeAgent(), verdictMessage("[]"));
+    stop();
+    expect(fs.existsSync(path.join(gateDir(r.dir), "passed"))).toBe(false);
+    expect(readLog(r.dir)).toContain('"reason":"default-branch"');
+  });
+
   it("reports an unknown commit when it never saw the review start", () => {
     const r = repo();
     const result = runHook(

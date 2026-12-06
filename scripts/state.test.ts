@@ -62,6 +62,32 @@ describe("snapshot", () => {
     expect(snapshot(r.dir).branch).toBeNull();
   });
 
+  it("reports a branch with a slash in its name in full", () => {
+    const r = repo();
+    r.run(["branch", "-m", "feature", "feature/add-search"]); // rename: "feature" would block a new "feature/..." ref
+    expect(snapshot(r.dir).branch).toBe("feature/add-search");
+  });
+
+  it("reports the plain branch name when a tag has the same name (git would print heads/main)", () => {
+    const r = repo();
+    // Isolate git from the machine's own config for this test.
+    const saved = { g: process.env.GIT_CONFIG_GLOBAL, n: process.env.GIT_CONFIG_NOSYSTEM };
+    const emptyConfig = path.join(r.dir, ".git", "empty-global-config");
+    fs.writeFileSync(emptyConfig, "");
+    process.env.GIT_CONFIG_GLOBAL = emptyConfig;
+    process.env.GIT_CONFIG_NOSYSTEM = "1";
+    try {
+      r.run(["branch", "-m", "main"]);
+      r.run(["tag", "main"]);
+      expect(snapshot(r.dir).branch).toBe("main");
+    } finally {
+      if (saved.g === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = saved.g;
+      if (saved.n === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
+      else process.env.GIT_CONFIG_NOSYSTEM = saved.n;
+    }
+  });
+
   it("does not rewrite git's index, so it never takes the index lock", () => {
     const r = repo();
     const index = path.join(r.dir, ".git", "index");
