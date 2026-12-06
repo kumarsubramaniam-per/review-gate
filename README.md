@@ -65,16 +65,23 @@ Three things to know up front:
     The push is refused; the waiver covers it. `/code-review` compares the branch against `origin/HEAD` (observed on
     Claude Code 2.1.337), so on such a branch it finds nothing of the branch's own to review.
 - **The Bash reminder hook matches command text only.** It stops Claude from running the waiver or
-  `git push --no-verify` in their plain forms, including git's shortened spellings of the option (`--no-verif`, `--no-v`, and a
-  `--no-verify=…` form). The waiver reminder applies everywhere. The `--no-verify` reminder applies in projects set up
-  with review-gate (where the `pre-push` hook is review-gate's), and also where the hook cannot tell, such as a repo
-  whose git hooks folder (`core.hooksPath`) is outside the clone: there doubt leans to the reminder. In other repos
-  there is no gate to skip, so it lets the command through. It misses other spellings, such as `sh -c '…'`, `$(…)`,
-  `env git push --no-verify`, a command after a single `&` (for example `sleep 1 & git push --no-verify`), a shell
-  alias, a script file, or `git -c core.hooksPath=… push` (which runs another hooks folder, so the gate's `pre-push`
-  never runs). It follows `-C <dir>` (several in order, and a leading `~`) to judge the repo the push runs in; a `-C`
-  folder given as a shell variable or substitution cannot be followed, so it is denied. It can also deny a harmless command that merely contains such a command as text, with words
-  after it inside the quotes (for example `git commit -m "x; git push --no-verify now"`). The `pre-push` hook is the
+  `git push --no-verify` in their plain forms, including git's shortened spellings of the option (`--no-verif`,
+  `--no-v`, and a `--no-verify=…` form). The waiver reminder applies everywhere. The `--no-verify` reminder applies in
+  projects set up with review-gate (where the `pre-push` hook is review-gate's), and also where the hook cannot tell,
+  such as a repo whose git hooks folder (`core.hooksPath`) is outside the clone: there doubt leans to the reminder. In
+  other repos there is no gate to skip, so it lets the command through. It misses other spellings, such as
+  `sh -c '…'`, `$(…)`, `env git push --no-verify`, a command after a single `&` (for example
+  `sleep 1 & git push --no-verify`), a shell alias, a script file, or `git -c core.hooksPath=… push` (which runs
+  another hooks folder, so the gate's `pre-push` never runs). It does not look inside wrappers: `( … )`, a single `&`,
+  or `env`, `sudo`, `command` and `time` in front of `git`. It judges the repo from the folder the hook runs in and
+  from `-C <dir>` (several in order, and a leading `~`) and nothing else: `cd <dir> && git push --no-verify` and
+  `--git-dir` or `--work-tree` targets are not followed. A `-C` folder given as a shell variable or substitution
+  cannot be followed, so it is denied. It can also deny a harmless command that merely contains such a command as
+  text, with words after it inside the quotes (for example `git commit -m "x; git push --no-verify now"`). The
+  `pre-push` hook is the real check.
+- **Settings come from the branch being pushed.** `.claude/review-gate.json` is read from the tree that was reviewed
+  and is being pushed, so a branch can change its own settings (for example `"blockOn": []`) and then pass its own
+  review. Look at changes to that file in pull requests.
   real check.
 - **A pass record stands once written.** A later review of the same commit that finds blocking issues does not
   cancel it. This is deliberate: `/code-review`'s findings vary from run to run (seen in the manual check), so

@@ -29,6 +29,12 @@ own, so the hook was never reached; both are covered by tests).
 - `/review-gate:remove` treats an empty `--data-dir` as not given.
 - The clean-tree check spells out `--untracked-files=normal --ignore-submodules=none`, so git config
   (`status.showUntrackedFiles=no`, `diff.ignoreSubmodules`) can no longer hide stray files from it.
+- The default branch is read from the full ref `refs/remotes/origin/HEAD`, so a local branch named `origin/main` no
+  longer turns it into `remotes/origin/main`; a ref outside `refs/remotes/origin/` counts as unknown.
+- The Bash reminder skips the value of `--config-env` when it looks for the git subcommand.
+- README Limits now say what the Bash reminder does not follow (wrappers such as `( … )`, `&`, `env`, `sudo`,
+  `command`, `time`; `cd <dir> && …`; `--git-dir` and `--work-tree`) and that a branch can change its own
+  `.claude/review-gate.json`, so changes to that file deserve a look in pull requests.
 - A pass record stands once written, even if a later review of the same commit fails; documented as deliberate in the
   README's Limits, with how to gate a commit again.
 - Start notes pruned after 7 days and a review resumed after that: documented as a known gap in the README's Limits.

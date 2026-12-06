@@ -234,6 +234,11 @@ limits:
 - A pass record stands once written; a later failing review of the same commit does not cancel it. Deliberate:
   `/code-review` findings vary between runs (seen in the manual check), so cancelling would make the same commit flip
   between pushable and not. To re-gate a commit, delete `<git common dir>/review-gate/passed/<commit>.json` or amend.
+- The Bash reminder does not follow wrappers (`( … )`, a single `&`, `env`/`sudo`/`command`/`time`), nor `cd <dir> &&`
+  or `--git-dir`/`--work-tree` targets; it judges the repo from the hook's folder and `-C` only. Documented in the
+  README's limits.
+- Settings are read from the tree being reviewed and pushed, so a branch can change its own
+  `.claude/review-gate.json` (for example `"blockOn": []`). Owners should look at changes to that file in pull requests.
 - Start notes are pruned after 7 days; if a review agent is resumed after that and HEAD has moved, the resumed review
   may be judged against the newer commit (not observed; relies on Claude Code firing `SubagentStart` on resume).
 
