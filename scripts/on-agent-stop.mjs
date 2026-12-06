@@ -22,17 +22,6 @@ const short = (sha) => (typeof sha === "string" ? sha.slice(0, 7) : "unknown");
 // Synchronous write: process.exit right after an async write to a pipe can drop the message on macOS.
 const say = (text) => fs.writeSync(1, `${JSON.stringify({ systemMessage: `review gate: ${text}` })}\n`);
 
-// The first line of the review recipe (e.g. "`high effort → …`"), logged to compare with the recorded effort.
-function recipeHeader(transcript) {
-  try {
-    const first = JSON.parse(fs.readFileSync(transcript, "utf8").split("\n", 1)[0]);
-    const content = first?.message?.content;
-    return typeof content === "string" ? content.split("\n", 1)[0].slice(0, 120) : null;
-  } catch {
-    return null;
-  }
-}
-
 function main(input) {
   // Hook input is untrusted: the agent id becomes a file name, so only letters, digits, _ and - are allowed.
   const agentId = String(input.agent_id ?? "");
@@ -76,13 +65,13 @@ function main(input) {
         commit: commit ?? null,
         branch: branch ?? null,
         effort: skill.effort ?? null,
-        recipeHeader: recipeHeader(transcript),
         counts: result.counts,
         agentId,
       });
 
     // The project's settings come from the top folder of the worktree the review ran in. A broken settings file
     // records no pass; the message names the problem, the log keeps only the reason code.
+    // This check runs before, and so takes precedence over, the start-note checks in judgeReview.
     const settings = readSettings(worktreeRoot(repoCwd));
     if (!settings.ok) {
       log({ pass: false, reason: "settings-error", counts: null });

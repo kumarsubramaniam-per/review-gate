@@ -55,6 +55,38 @@ describe("skills", () => {
       }
     },
   );
+
+  // Claude Code lets a skill run, without asking, a Bash command matching one of its allowed-tools entries, where *
+  // stands for any text. Every command a skill tells Claude to run must be allowed that way.
+  const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const allows = (pattern: string, command: string) =>
+    new RegExp(`^${pattern.split("*").map(escapeRegExp).join(".*")}$`).test(command);
+
+  it.each(skillFiles.map((file) => [path.relative(root, file), file]))(
+    "%s allows exactly the commands it runs",
+    (_name, file) => {
+      const text = fs.readFileSync(file, "utf8");
+      const allowedLine = text.split("\n").find((line) => line.startsWith("allowed-tools:")) ?? "";
+      const patterns = [...allowedLine.matchAll(/Bash\(([^)]*)\)/g)].map((m) => m[1]);
+      const commands = [...text.matchAll(/```sh\n\s*([^\n]+)\n\s*```/g)].map((m) => m[1].trim());
+      expect(commands.length).toBeGreaterThan(0);
+      for (const command of commands) {
+        expect(patterns.some((pattern) => allows(pattern, command)), command).toBe(true);
+      }
+    },
+  );
+
+  it("remove passes the data folder and offers --purge as its argument", () => {
+    const text = fs.readFileSync(path.join(root, "skills", "remove", "SKILL.md"), "utf8");
+    expect(text).toContain('argument-hint: "[--purge]"');
+    const commands = [...text.matchAll(/```sh\n\s*([^\n]+)\n\s*```/g)].map((m) => m[1].trim());
+    expect(commands.sort()).toEqual(
+      [
+        'node "${CLAUDE_PLUGIN_ROOT}/scripts/remove.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}"',
+        'node "${CLAUDE_PLUGIN_ROOT}/scripts/remove.mjs" --data-dir "${CLAUDE_PLUGIN_DATA}" --purge',
+      ].sort(),
+    );
+  });
 });
 
 it("has no commands/ folder", () => {

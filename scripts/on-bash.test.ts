@@ -5,11 +5,50 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { prePushScript } from "./hook-file.mjs";
 import { shouldDeny } from "./on-bash.mjs";
+import { makeRepo } from "./test-repo";
 
 const SCRIPT = path.join(import.meta.dirname, "on-bash.mjs");
-const runHook = (stdin: string) => spawnSync("node", [SCRIPT], { input: stdin, encoding: "utf8" });
+
+// Every run gets an empty global git config and no system config, so a core.hooksPath on the test machine cannot
+// change whether the folder counts as set up.
+const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-gitconfig-"));
+const emptyGitConfig = path.join(configDir, "gitconfig");
+fs.writeFileSync(emptyGitConfig, "");
+afterAll(() => fs.rmSync(configDir, { recursive: true, force: true }));
+const isolatedEnv = { ...process.env, GIT_CONFIG_GLOBAL: emptyGitConfig, GIT_CONFIG_NOSYSTEM: "1" };
+
+// Runs the hook with `stdin`, started from `cwd` (by default a folder outside any git repo).
+const runHook = (stdin: string, cwd = os.tmpdir()) =>
+  spawnSync("node", [SCRIPT], { input: stdin, cwd, encoding: "utf8", env: isolatedEnv });
+// Hook input for a Bash command run in `cwd`.
+const bashInput = (command: string, cwd?: string) =>
+  JSON.stringify({ tool_name: "Bash", tool_input: { command }, ...(cwd === undefined ? {} : { cwd }) });
+
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!();
+});
+const tempDir = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-bash-"));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+// A throwaway repo, with review-gate's real pre-push hook written into it when `setUp` is true.
+const repo = (setUp: boolean) => {
+  const r = makeRepo();
+  cleanups.push(r.cleanup);
+  if (setUp) {
+    const file = path.join(r.dir, ".git", "hooks", "pre-push");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, prePushScript(path.join(tempDir(), "data")));
+    fs.chmodSync(file, 0o755);
+  }
+  return r;
+};
+const denied = (stdout: string) => JSON.parse(stdout).hookSpecificOutput.permissionDecision === "deny";
 
 describe("shouldDeny", () => {
   it.each([
@@ -73,14 +112,16 @@ describe("on-bash.mjs script", () => {
     }
   });
 
-  it("prints nothing and exits 0 for an unrelated command", () => {
-    const result = runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push" } }));
+  it("prints nothing and exits 0 for an unrelated command, even in a set-up repo", () => {
+    const r = repo(true);
+    const result = runHook(bashInput("git push", r.dir));
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("");
   });
 
-  it("prints a PreToolUse deny decision for git push --no-verify", () => {
-    const result = runHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push --no-verify" } }));
+  it("prints a PreToolUse deny decision for git push --no-verify in a repo set up with review-gate", () => {
+    const r = repo(true);
+    const result = runHook(bashInput("git push --no-verify", r.dir));
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       hookSpecificOutput: {
@@ -91,18 +132,68 @@ describe("on-bash.mjs script", () => {
     });
   });
 
+  it("uses the folder it was started in when the input has no usable cwd", () => {
+    const r = repo(true);
+    for (const cwd of [undefined, 42, ""]) {
+      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push --no-verify" }, cwd });
+      const result = runHook(input, r.dir);
+      expect(result.status).toBe(0);
+      expect(denied(result.stdout)).toBe(true);
+    }
+  });
+
+  it("lets git push --no-verify through in a repo that never ran setup", () => {
+    const r = repo(false);
+    const result = runHook(bashInput("git push --no-verify", r.dir));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("lets git push --no-verify through in a repo whose pre-push is someone else's", () => {
+    const r = repo(false);
+    const file = path.join(r.dir, ".git", "hooks", "pre-push");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "#!/bin/sh\nexit 0\n");
+    const result = runHook(bashInput("git push --no-verify", r.dir));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("lets git push --no-verify through in a folder that is not a git repo", () => {
+    const dir = tempDir();
+    const result = runHook(bashInput("git push --no-verify", dir), dir);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("denies git push --no-verify in a repo whose hook folder cannot be worked out", () => {
+    // core.hooksPath outside the clone: hooksDir refuses, so whether the gate is set up is unknown; doubt denies.
+    const r = repo(false);
+    r.run(["config", "core.hooksPath", ".githooks"]);
+    const result = runHook(bashInput("git push --no-verify", r.dir));
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("denies the waiver everywhere: a set-up repo, a plain repo and a folder that is not a git repo", () => {
+    const command = 'node ~/x/current/scripts/waive.mjs "r"';
+    for (const dir of [repo(true).dir, repo(false).dir, tempDir()]) {
+      const result = runHook(bashInput(command, dir), dir);
+      expect(result.status).toBe(0);
+      expect(denied(result.stdout)).toBe(true);
+    }
+  });
+
   it("still denies when started through a symlink to the scripts folder", () => {
     // A symlinked home or plugin folder: Node resolves the link for import.meta.url but not for process.argv[1].
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-bash-"));
-    try {
-      const link = path.join(dir, "scripts");
-      fs.symlinkSync(import.meta.dirname, link);
-      const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push --no-verify" } });
-      const result = spawnSync("node", [path.join(link, "on-bash.mjs")], { input, encoding: "utf8" });
-      expect(result.status).toBe(0);
-      expect(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision).toBe("deny");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const link = path.join(tempDir(), "scripts");
+    fs.symlinkSync(import.meta.dirname, link);
+    const result = spawnSync("node", [path.join(link, "on-bash.mjs")], {
+      input: bashInput('node ./waive.mjs "r"'),
+      encoding: "utf8",
+      env: isolatedEnv,
+    });
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
   });
 });

@@ -137,7 +137,38 @@ describe("setup.mjs", () => {
     const result = setup(r.dir, ["--data-dir", tempDir()]);
     expect(result.status).toBe(1);
     expect(result.stderr.split("\n")[0]).toMatch(/^review gate: .*core\.hooksPath/);
+    expect(result.stderr).toContain('exec node "$REVIEW_GATE_DATA/current/scripts/check-push.mjs" "$@"');
     expect(fs.existsSync(path.join(r.dir, ".githooks"))).toBe(false);
+  });
+
+  it("refuses in one line, without the chain-by-hand lines, when git's settings cannot be read", () => {
+    // A stand-in git that fails `git config` and passes everything else on to the real git.
+    const r = repo();
+    const bin = tempDir();
+    const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\n[ "$1" = config ] && exit 5\nexec "${realGit}" "$@"\n`);
+    fs.chmodSync(path.join(bin, "git"), 0o755);
+    const result = setup(r.dir, ["--data-dir", tempDir()], { PATH: `${bin}:${process.env.PATH}` });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("review gate: could not read git's core.hooksPath setting\n");
+    expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+  });
+
+  it("says so in one line when the hook is written but the plugin cannot be linked", () => {
+    // The data folder's parent is a file, so the folder cannot be made and `current` cannot be linked.
+    const r = repo();
+    const blocker = path.join(tempDir(), "a-file");
+    fs.writeFileSync(blocker, "");
+    const result = setup(r.dir, ["--data-dir", path.join(blocker, "data")]);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(
+      new RegExp(
+        `^review gate: installed the pre-push hook at [^\\n]*pre-push, but could not link the plugin \\(ENOTDIR[^\\n]*\\); ` +
+          "start a Claude Code session or re-run /review-gate:setup\\n$",
+      ),
+    );
+    expect(fs.readFileSync(hookFile(r.dir), "utf8")).toContain(MARKER);
   });
 
   it("accepts core.hooksPath=.git/hooks and its absolute form, writing there", () => {
@@ -267,22 +298,51 @@ describe("remove.mjs", () => {
     return r;
   };
 
-  it("deletes its own hook, keeps the gate's records, and prints the remaining uninstall steps", () => {
+  it("deletes its own hook, keeps the gate's records, and lists the next steps", () => {
     const r = installed();
     const result = remove(r.dir);
     expect(result.status).toBe(0);
     expect(fs.existsSync(hookFile(r.dir))).toBe(false);
     expect(fs.existsSync(stateDir(r.dir))).toBe(true);
-    expect(result.stdout).toContain("/plugin uninstall review-gate@kumarsubramaniam-per");
-    expect(result.stdout).toContain("~/.claude/plugins/data/review-gate-kumarsubramaniam-per");
+    const lines = result.stdout.trim().split("\n");
+    const uninstall = lines.findIndex((l) => l.includes("/plugin uninstall review-gate@kumarsubramaniam-per"));
+    const marketplace = lines.findIndex((l) => l.includes("/plugin marketplace remove kumarsubramaniam-per"));
+    const data = lines.findIndex((l) => l.includes("the plugin's data folder under ~/.claude/plugins/data/"));
+    expect(uninstall).toBeGreaterThan(-1);
+    expect(marketplace).toBeGreaterThan(uninstall);
+    expect(data).toBeGreaterThan(marketplace);
+  });
+
+  it("with --data-dir, names that folder in the last step", () => {
+    const r = installed();
+    const data = path.join(tempDir(), "made-up-data");
+    const result = remove(r.dir, ["--data-dir", data]);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split("\n").at(-1)).toContain(data);
+    expect(result.stdout).not.toContain("~/.claude/plugins/data/");
   });
 
   it("with --purge, also deletes the gate's records folder", () => {
     const r = installed();
-    expect(remove(r.dir, ["--purge"]).status).toBe(0);
-    expect(fs.existsSync(hookFile(r.dir))).toBe(false);
-    expect(fs.existsSync(stateDir(r.dir))).toBe(false);
-    expect(fs.existsSync(path.join(r.dir, ".git"))).toBe(true);
+    for (const args of [["--purge"], ["--purge", "--data-dir", tempDir()], ["--data-dir", tempDir(), "--purge"]]) {
+      expect(setup(r.dir, ["--data-dir", tempDir()]).status).toBe(0);
+      fs.mkdirSync(path.join(stateDir(r.dir), "passed"), { recursive: true });
+      const result = remove(r.dir, args);
+      expect(result.status).toBe(0);
+      // remove.mjs sees its folder's real path (macOS's /var is /private/var).
+      expect(result.stdout).toContain(`deleted the gate's records at ${stateDir(fs.realpathSync(r.dir))}`);
+      expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+      expect(fs.existsSync(stateDir(r.dir))).toBe(false);
+      expect(fs.existsSync(path.join(r.dir, ".git"))).toBe(true);
+    }
+  });
+
+  it("with --purge and no records folder, says there were no records", () => {
+    const r = repo();
+    const result = remove(r.dir, ["--purge"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`no records at ${stateDir(fs.realpathSync(r.dir))}`);
+    expect(result.stdout).not.toContain("deleted the gate's records");
   });
 
   it("refuses a pre-push it did not write and leaves it untouched", () => {
@@ -325,7 +385,17 @@ describe("remove.mjs", () => {
 
   it("refuses an unknown argument and outside a git repo", () => {
     const r = installed();
-    expect(remove(r.dir, ["--everything"]).status).toBe(1);
+    for (const args of [
+      ["--everything"],
+      ["--data-dir"],
+      ["--data-dir", ""],
+      ["--purge", "--purge"],
+      ["--data-dir", tempDir(), "--data-dir", tempDir()],
+    ]) {
+      const result = remove(r.dir, args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/^review gate: usage: [^\n]+\n$/);
+    }
     expect(fs.existsSync(hookFile(r.dir))).toBe(true);
     expect(remove(tempDir()).status).toBe(1);
   });

@@ -1,5 +1,7 @@
 // review-gate, Claude Code PreToolUse hook for Bash: refuses, with a reminder, when Claude tries to run the owner's
 // waiver (waive.mjs) or `git push --no-verify`. Both skip the gate, so they are for the owner to run themselves.
+// The waiver is refused everywhere. `git push --no-verify` is refused only in a project set up with review-gate (its
+// pre-push hook is ours), since elsewhere there is no gate to skip.
 //
 // This is a reminder, not a wall. Matching the text of a command is a weak way to enforce anything: a shell can run
 // the same thing in many other spellings (a variable, a script file, `sh -c`, ...). The real check is the git
@@ -11,6 +13,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hookState, hooksDir } from "./hook-file.mjs";
+import { git } from "./state.mjs";
 
 const REASON =
   "review gate: the waiver and git push --no-verify are for the owner to run themselves (for example as a ! command); " +
@@ -53,19 +57,54 @@ function pushesWithoutVerify(words) {
   return words[i] === "push" && words.slice(i + 1).includes("--no-verify");
 }
 
-// Returns the reason to refuse `command`, or null to let it through. Anything that is not a string is let through:
-// this hook only reminds, and the pre-push hook is what refuses a push.
-export function shouldDeny(command) {
-  if (typeof command !== "string") return null;
+// Which of the two commands `command` runs: { waiver, noVerify }, both false for anything else. Anything that is
+// not a string runs neither: this hook only reminds, and the pre-push hook is what refuses a push.
+function matches(command) {
+  const found = { waiver: false, noVerify: false };
+  if (typeof command !== "string") return found;
   for (const segment of segments(command)) {
     // Skip `NAME=value` words in front of the command.
     let start = 0;
     while (start < segment.length && ASSIGNMENT.test(segment[start])) start++;
     const words = segment.slice(start);
     if (words.length === 0) continue;
-    if (runsWaiver(words) || pushesWithoutVerify(words)) return REASON;
+    if (runsWaiver(words)) found.waiver = true;
+    if (pushesWithoutVerify(words)) found.noVerify = true;
   }
-  return null;
+  return found;
+}
+
+// Returns the reason to refuse `command`, or null to let it through. Looks at the text only, wherever it runs.
+export function shouldDeny(command) {
+  const { waiver, noVerify } = matches(command);
+  return waiver || noVerify ? REASON : null;
+}
+
+// True when `cwd` is in a git repo whose pre-push hook is review-gate's. When `cwd` is a repo but that cannot be
+// worked out (the hooks folder is refused, or the hook cannot be read), it returns true: doubt leans to the reminder.
+function gateIsSetUp(cwd) {
+  try {
+    git(cwd, ["rev-parse", "--git-dir"]);
+  } catch {
+    return false; // not a git repo (or the folder is gone): there is no gate here to skip
+  }
+  try {
+    const hooks = hooksDir(cwd);
+    if (!hooks.ok) return true;
+    return hookState(path.join(hooks.dir, "pre-push")) === "ours";
+  } catch {
+    return true;
+  }
+}
+
+// The hook's decision for Claude Code's hook input: the reason to refuse, or null to let the command through.
+// The command runs in input.cwd; without a usable one, in the folder this hook was started in.
+export function decide(input) {
+  const { waiver, noVerify } = matches(input?.tool_input?.command);
+  if (waiver) return REASON;
+  if (!noVerify) return null;
+  const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
+  return gateIsSetUp(cwd) ? REASON : null;
 }
 
 // True when this file was started directly (`node on-bash.mjs`), not imported by a test. Node resolves symlinks
@@ -79,11 +118,11 @@ function startedDirectly() {
   }
 }
 
-// Run as a hook only when started directly, not when a test imports shouldDeny.
+// Run as a hook only when started directly, not when a test imports shouldDeny or decide.
 if (startedDirectly()) {
   try {
     const input = JSON.parse(fs.readFileSync(0, "utf8"));
-    const reason = shouldDeny(input?.tool_input?.command);
+    const reason = decide(input);
     if (reason) {
       const decision = {
         hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },

@@ -155,6 +155,35 @@ describe("the pre-push hook", () => {
     expect(push(r.dir, ["feature"]).stderr).toContain("not clean when the review finished");
   });
 
+  it("prints no text for a logged reason that is only an inherited property name", () => {
+    const r = setup();
+    const line = { event: "review", outcome: "no-pass", reason: "constructor", commit: head(r) };
+    fs.mkdirSync(stateDir(r.dir), { recursive: true });
+    fs.writeFileSync(path.join(stateDir(r.dir), "log.jsonl"), `${JSON.stringify(line)}\n`);
+    const result = push(r.dir, ["feature"]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).not.toContain("last review:");
+    expect(result.stderr).not.toContain("function");
+  });
+
+  it("logs an error refusal with the reason code only", () => {
+    // A line of refs without four fields is an error; check-push.mjs is run directly, as the hook would run it.
+    const r = setup();
+    const result = spawnSync(process.execPath, [path.join(import.meta.dirname, "check-push.mjs")], {
+      cwd: r.dir,
+      input: "zebra-quartz-marker\n",
+      encoding: "utf8",
+      env: { ...process.env, CLAUDECODE: "" },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/^review gate: push refused: [^\n]+\n$/);
+    const log = fs.readFileSync(path.join(stateDir(r.dir), "log.jsonl"), "utf8");
+    expect(log.trim().split("\n").map((l) => JSON.parse(l))).toEqual([
+      { time: expect.any(String), event: "push", outcome: "refused", reason: "error" },
+    ]);
+    expect(log).not.toContain("zebra-quartz-marker");
+  });
+
   it("allows a push with a pass record and logs it", () => {
     const r = setup();
     record(r.dir, head(r));

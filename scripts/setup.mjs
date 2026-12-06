@@ -35,8 +35,10 @@ try {
   refuse("not inside a git worktree; run /review-gate:setup from the project folder");
 }
 
+// The chain-by-hand lines are offered only when a hook folder exists but is not ours to write; any other error has
+// nothing to chain into.
 const hooks = hooksDir(cwd);
-if (!hooks.ok) refuse(hooks.error, chainInstructions(dataDir, "the pre-push hook in that folder"));
+if (!hooks.ok) refuse(hooks.error, hooks.outside ? chainInstructions(dataDir, "the pre-push hook in that folder") : "");
 const file = path.join(hooks.dir, "pre-push");
 
 try {
@@ -55,9 +57,20 @@ try {
     fs.rmSync(tmp, { force: true });
     throw error;
   }
-  linkCurrent(dataDir, pluginRoot);
 } catch (error) {
   refuse(`could not install the hook (${error && error.code ? error.code : "unknown error"})`);
+}
+
+// The hook is in place; it finds the plugin through <data folder>/current. Until that link exists every push is
+// refused (the hook says the plugin is not found), and the SessionStart hook makes the link at the next session.
+try {
+  linkCurrent(dataDir, pluginRoot);
+} catch (error) {
+  const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
+  refuse(
+    `installed the pre-push hook at ${file}, but could not link the plugin (${why}); ` +
+      "start a Claude Code session or re-run /review-gate:setup",
+  );
 }
 
 out(`review gate: installed the pre-push hook at ${file}`);

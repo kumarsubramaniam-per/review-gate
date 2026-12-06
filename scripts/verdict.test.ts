@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "./config.mjs";
 import { isAcceptedEffort, isPlainReview, judgeReview, parseFindings, REASON_TEXT } from "./verdict.mjs"; // types from verdict.d.mts
 
-// Tests for the local review gate's verdict logic: pure functions, no git and no files.
+// Tests for review-gate's verdict logic: pure functions, no git and no files.
 const fence = "```";
 const block = (json: string) => `${fence}json\n${json}\n${fence}`;
 const reviewMessage = (json: string) => `The review looked at the branch.\n\n${block(json)}`;

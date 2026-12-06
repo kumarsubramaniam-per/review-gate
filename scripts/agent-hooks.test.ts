@@ -39,7 +39,7 @@ function fakeAgent(opts: { skill?: unknown; description?: string } = {}) {
   const dir = path.join(tempDir(), "subagents");
   fs.mkdirSync(dir);
   const transcript = path.join(dir, "agent-x.jsonl");
-  fs.writeFileSync(transcript, `${JSON.stringify({ message: { content: "`high effort → sample`\nrest of recipe" } })}\n`);
+  fs.writeFileSync(transcript, `${JSON.stringify({ message: { content: `sample recipe ${MARKER}\nrest of recipe` } })}\n`);
   const skill = "skill" in opts ? opts.skill : { skillName: "code-review", effort: "medium" };
   if (skill !== undefined) fs.writeFileSync(path.join(dir, "agent-x.forked-skill.json"), JSON.stringify(skill));
   fs.writeFileSync(
@@ -88,7 +88,7 @@ describe("a code-review agent", () => {
     const lines = log.trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ event: "review", outcome: "pass", commit: head });
-    expect(lines[0].recipeHeader).toMatch(/^`high effort/);
+    expect(lines[0]).not.toHaveProperty("recipeHeader");
     expect(log).not.toContain(MARKER);
   });
 

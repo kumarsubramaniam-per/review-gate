@@ -73,7 +73,8 @@ try {
     const lines = ["review gate: push refused."];
     for (const { commit, localRef } of result.missing) {
       const reason = lastNoPassReason(logText, commit);
-      const why = reason && REASON_TEXT[reason] ? `; last review: ${REASON_TEXT[reason]}` : "";
+      // Object.hasOwn: a reason read from the log is only a string, and "constructor" must not find Object's.
+      const why = reason && Object.hasOwn(REASON_TEXT, reason) ? `; last review: ${REASON_TEXT[reason]}` : "";
       lines.push(`  ${commit.slice(0, 7)} (${localRef}): no pass record${why}`);
     }
     lines.push(
@@ -84,6 +85,7 @@ try {
   }
   process.exit(0);
 } catch (error) {
+  logQuietly({ event: "push", outcome: "refused", reason: "error" }); // never the error text
   // One line: the first line of the error's message.
   refuse(`review gate: push refused: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
 }

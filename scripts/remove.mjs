@@ -1,9 +1,9 @@
 // review-gate remove, run by /review-gate:remove from the project folder:
-//   node "<plugin root>/scripts/remove.mjs" [--purge]
+//   node "<plugin root>/scripts/remove.mjs" [--data-dir "<plugin data folder>"] [--purge]
 // Deletes the project's pre-push hook if review-gate wrote it (a hook without our marker is left alone and the
 // command refuses). With --purge it also deletes the gate's records (<git common dir>/review-gate/: pass records,
-// start notes and the log), and nothing else. Then it prints the steps left to take the plugin away completely.
-// Exit 0 on success, 1 on refusal.
+// start notes and the log), and nothing else. Then it lists the next steps to take the plugin away completely; the
+// data folder, if given, is named in the last one. Exit 0 on success, 1 on refusal.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -16,11 +16,21 @@ const refuse = (reason) => {
   process.exit(1);
 };
 
+// Arguments, in any order and each at most once: --purge, and --data-dir with a non-empty folder.
+const USAGE = 'usage: remove.mjs [--data-dir "<plugin data folder>"] [--purge] (run it through /review-gate:remove)';
+let purge = false;
+let dataDir = null;
 const args = process.argv.slice(2);
-if (args.length > 1 || (args.length === 1 && args[0] !== "--purge")) {
-  refuse("usage: remove.mjs [--purge] (run it through /review-gate:remove)");
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--purge" && !purge) {
+    purge = true;
+  } else if (args[i] === "--data-dir" && dataDir === null && args[i + 1]) {
+    dataDir = path.resolve(args[i + 1]);
+    i++; // the folder was the next word
+  } else {
+    refuse(USAGE);
+  }
 }
-const purge = args[0] === "--purge";
 const cwd = process.cwd();
 
 try {
@@ -47,15 +57,24 @@ try {
 
   if (purge) {
     const dir = stateDir(cwd);
-    fs.rmSync(dir, { recursive: true, force: true });
-    out(`review gate: deleted the gate's records at ${dir}`);
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      out(`review gate: deleted the gate's records at ${dir}`);
+    } else {
+      out(`review gate: no records at ${dir}; nothing to delete there`);
+    }
   }
 } catch (error) {
   refuse(`could not remove (${error && error.code ? error.code : "unknown error"})`);
 }
 
+// The plugin's published id is review-gate@<marketplace>; the marketplace is kumarsubramaniam-per.
 out("To take the plugin away completely:");
 out("  1. Run /review-gate:remove in each other project that uses it.");
 out("  2. In Claude Code, run: /plugin uninstall review-gate@kumarsubramaniam-per");
-out("  3. Delete the plugin data folder if it is still there: ~/.claude/plugins/data/review-gate-kumarsubramaniam-per");
+out("  3. Then run: /plugin marketplace remove kumarsubramaniam-per");
+out(
+  `  4. Delete ${dataDir ? `the data folder ${dataDir}` : "the plugin's data folder under ~/.claude/plugins/data/"}` +
+    " if it is still there.",
+);
 process.exit(0);

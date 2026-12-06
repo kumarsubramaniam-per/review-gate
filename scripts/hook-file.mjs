@@ -87,6 +87,7 @@ function realish(p) {
 
 // The folder git runs this clone's hooks from. Refuses when core.hooksPath (local, global or system config) points
 // outside the clone's git folder: such a folder is shared with other repos or checked in, and not ours to write.
+// That refusal alone carries `outside: true`, so setup can offer the lines to add the gate by hand.
 export function hooksDir(cwd) {
   let common;
   try {
@@ -125,6 +126,7 @@ export function hooksDir(cwd) {
   if (inside.split(path.sep)[0] !== ".." && !path.isAbsolute(inside)) return { ok: true, dir };
   return {
     ok: false,
+    outside: true,
     error: `git's core.hooksPath (${configured}) points outside this clone's git folder; not writing a hook there`,
   };
 }
