@@ -68,6 +68,11 @@ describe("shouldDeny", () => {
     "git push --no-verif",
     "git push origin --no-v feature",
     "git push --no-verify=1",
+    // Options before the subcommand that take their value as the next word.
+    "git --git-dir .git push --no-verify",
+    "git --work-tree . push --no-verify",
+    "git --namespace ns push --no-verify",
+    "git -C a -C b push --no-verify",
   ])("denies %j", (command) => {
     expect(shouldDeny(command)).toMatch(/^review gate: the waiver and git push --no-verify are for the owner/);
   });
@@ -181,6 +186,68 @@ describe("on-bash.mjs script", () => {
     const result = runHook(bashInput("git push --no-verify", r.dir));
     expect(result.status).toBe(0);
     expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("denies git push --no-verify run with --git-dir in a set-up repo", () => {
+    const r = repo(true);
+    const result = runHook(bashInput("git --git-dir .git push --no-verify", r.dir));
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("follows -C to a set-up repo when the hook runs in a folder that is not a git repo", () => {
+    const r = repo(true);
+    const dir = tempDir();
+    const result = runHook(bashInput(`git -C ${r.dir} push --no-verify`, dir), dir);
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("applies several -C options in order, each from the folder the last one reached", () => {
+    // git -C a -C b means a/b. Run from an unrelated folder, only the joined path reaches the repo.
+    const r = repo(true);
+    const command = `git -C ${path.dirname(r.dir)} -C ${path.basename(r.dir)} push --no-verify`;
+    const result = runHook(bashInput(command, tempDir()));
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("follows -C to a repo that never ran setup and lets the push through, even from a set-up repo", () => {
+    const gated = repo(true);
+    const plain = repo(false);
+    const result = runHook(bashInput(`git -C ${plain.dir} push --no-verify`, gated.dir));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("denies when any of the chained pushes targets a set-up repo", () => {
+    const gated = repo(true);
+    const plain = repo(false);
+    const command = `git -C ${plain.dir} push --no-verify; git -C ${gated.dir} push --no-verify`;
+    const result = runHook(bashInput(command, tempDir()));
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("follows -C ~/… to the home folder, as the shell would expand it", () => {
+    const r = repo(true);
+    const home = path.dirname(r.dir); // a stand-in home folder for the hook
+    const command = `git -C ~/${path.basename(r.dir)} push --no-verify`;
+    const result = spawnSync("node", [SCRIPT], {
+      input: bashInput(command, tempDir()),
+      encoding: "utf8",
+      env: { ...isolatedEnv, HOME: home },
+    });
+    expect(result.status).toBe(0);
+    expect(denied(result.stdout)).toBe(true);
+  });
+
+  it("denies when a -C folder is a shell variable or substitution it cannot follow", () => {
+    for (const dir of ["$REPO", "${REPO}/sub", "`pwd`"]) {
+      const result = runHook(bashInput(`git -C ${dir} push --no-verify`, tempDir()));
+      expect(result.status).toBe(0);
+      expect(denied(result.stdout)).toBe(true);
+    }
   });
 
   it("denies the waiver everywhere: a set-up repo, a plain repo and a folder that is not a git repo", () => {

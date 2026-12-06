@@ -25,7 +25,9 @@ try {
       ...snapshot(cwd),
       startedAt: new Date().toISOString(),
     });
-    // Notes of agents that never stopped would pile up; a week is far longer than any review.
+    // Notes of agents that never stopped would pile up; a week is far longer than any review. Known gap: a review
+    // resumed after its note is pruned gets a new note here, so if HEAD has moved it may be judged against the newer
+    // commit (not observed; it relies on Claude Code firing SubagentStart on resume).
     pruneStartNotes(dir, WEEK_MS, Date.now());
   }
 } catch {

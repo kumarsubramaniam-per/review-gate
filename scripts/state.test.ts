@@ -41,6 +41,21 @@ describe("snapshot", () => {
     expect(snapshot(r.dir).clean).toBe(false);
   });
 
+  it("still counts an untracked file when the repo's config hides untracked files from git status", () => {
+    const r = repo();
+    r.run(["config", "status.showUntrackedFiles", "no"]); // repo config wins over any global setting
+    fs.writeFileSync(path.join(r.dir, "new.txt"), "x");
+    expect(snapshot(r.dir).clean).toBe(false);
+  });
+
+  it("is unchanged for a plain repo when the config ignores submodules", () => {
+    const r = repo();
+    r.run(["config", "diff.ignoreSubmodules", "all"]);
+    expect(snapshot(r.dir).clean).toBe(true);
+    fs.writeFileSync(path.join(r.dir, "file-1.txt"), "changed\n");
+    expect(snapshot(r.dir).clean).toBe(false);
+  });
+
   it("reports a detached HEAD as a null branch", () => {
     const r = repo();
     r.run(["checkout", "-q", "--detach"]);

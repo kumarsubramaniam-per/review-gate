@@ -11,6 +11,7 @@
 // decision as JSON for the two above.
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookState, hooksDir } from "./hook-file.mjs";
@@ -56,21 +57,30 @@ function isNoVerify(word) {
   return name.length >= SHORTEST && NO_VERIFY.startsWith(name);
 }
 
+// Options git takes before the subcommand whose value is the next word, such as `-C <dir>`. The subcommand search
+// skips the value too, so `git --git-dir .git push` finds push and not `.git`.
+const TAKES_VALUE = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+
 // `git … push … --no-verify`: the git subcommand is push, and --no-verify (or a start of it) is one of its words.
+// Returns null for anything else, or the list of `-C <dir>` folders given before push (empty when there are none),
+// so the caller can tell which repo the push runs in.
 function pushesWithoutVerify(words) {
-  if (!isProgram(words[0], "git")) return false;
-  // Find the subcommand: the first word that is not an option and not the value of `-C <dir>` or `-c <name=value>`.
+  if (!isProgram(words[0], "git")) return null;
+  // Find the subcommand: the first word that is not an option and not the value of an option in TAKES_VALUE.
+  const dirs = [];
   let i = 1;
   while (i < words.length && words[i].startsWith("-")) {
-    i += words[i] === "-C" || words[i] === "-c" ? 2 : 1;
+    if (words[i] === "-C" && i + 1 < words.length) dirs.push(words[i + 1]);
+    i += TAKES_VALUE.includes(words[i]) ? 2 : 1;
   }
-  return words[i] === "push" && words.slice(i + 1).some(isNoVerify);
+  return words[i] === "push" && words.slice(i + 1).some(isNoVerify) ? dirs : null;
 }
 
-// Which of the two commands `command` runs: { waiver, noVerify }, both false for anything else. Anything that is
-// not a string runs neither: this hook only reminds, and the pre-push hook is what refuses a push.
+// Which of the two commands `command` runs: { waiver, pushes }. waiver is true when it runs the waiver; pushes holds
+// one list of `-C` folders for each `git push --no-verify` in it (none for anything else). Anything that is not a
+// string runs neither: this hook only reminds, and the pre-push hook is what refuses a push.
 function matches(command) {
-  const found = { waiver: false, noVerify: false };
+  const found = { waiver: false, pushes: [] };
   if (typeof command !== "string") return found;
   for (const segment of segments(command)) {
     // Skip `NAME=value` words in front of the command.
@@ -79,15 +89,16 @@ function matches(command) {
     const words = segment.slice(start);
     if (words.length === 0) continue;
     if (runsWaiver(words)) found.waiver = true;
-    if (pushesWithoutVerify(words)) found.noVerify = true;
+    const dirs = pushesWithoutVerify(words);
+    if (dirs) found.pushes.push(dirs);
   }
   return found;
 }
 
 // Returns the reason to refuse `command`, or null to let it through. Looks at the text only, wherever it runs.
 export function shouldDeny(command) {
-  const { waiver, noVerify } = matches(command);
-  return waiver || noVerify ? REASON : null;
+  const { waiver, pushes } = matches(command);
+  return waiver || pushes.length > 0 ? REASON : null;
 }
 
 // True when `cwd` is in a git repo whose pre-push hook is review-gate's. When `cwd` is a repo but that cannot be
@@ -108,13 +119,24 @@ function gateIsSetUp(cwd) {
 }
 
 // The hook's decision for Claude Code's hook input: the reason to refuse, or null to let the command through.
-// The command runs in input.cwd; without a usable one, in the folder this hook was started in.
+// The command runs in input.cwd; without a usable one, in the folder this hook was started in. A push with
+// `-C <dir>` runs in that folder instead; git applies several -C options in order, each from the folder the last one
+// reached, and path.resolve does the same. Refused when any of the pushes runs in a repo set up with review-gate.
 export function decide(input) {
-  const { waiver, noVerify } = matches(input?.tool_input?.command);
+  const { waiver, pushes } = matches(input?.tool_input?.command);
   if (waiver) return REASON;
-  if (!noVerify) return null;
+  if (pushes.length === 0) return null;
   const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
-  return gateIsSetUp(cwd) ? REASON : null;
+  return pushes.some((dirs) => pushIsGated(cwd, dirs)) ? REASON : null;
+}
+
+// True when a push run in `cwd` with these `-C` folders lands in a repo set up with review-gate. A leading `~` is the
+// home folder, as the shell would expand it. A folder holding `$` or a backtick is a shell variable or substitution
+// this hook cannot follow, so doubt leans to the reminder.
+function pushIsGated(cwd, dirs) {
+  if (dirs.some((dir) => /[$`]/.test(dir))) return true;
+  const expanded = dirs.map((dir) => (dir === "~" || dir.startsWith("~/") ? os.homedir() + dir.slice(1) : dir));
+  return gateIsSetUp(path.resolve(cwd, ...expanded));
 }
 
 // True when this file was started directly (`node on-bash.mjs`), not imported by a test. Node resolves symlinks

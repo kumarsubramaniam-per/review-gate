@@ -28,7 +28,11 @@ export function snapshot(cwd) {
   // Untracked files count: a review of a tree with stray files did not review exactly the commit.
   // --no-optional-locks: plain `git status` may rewrite the index under index.lock, which would make a commit running
   // at the same moment fail. This hook runs for every agent, so it must never take that lock.
-  const clean = git(cwd, ["--no-optional-locks", "status", "--porcelain"]) === "";
+  // --untracked-files=normal and --ignore-submodules=none: spelled out so the owner's git config
+  // (status.showUntrackedFiles=no, diff.ignoreSubmodules, a submodule's ignore setting) cannot hide stray files.
+  const clean =
+    git(cwd, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"]) ===
+    "";
   return { head, branch, clean };
 }
 

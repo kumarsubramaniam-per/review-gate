@@ -89,6 +89,9 @@ function main(input) {
       settings: settings.settings,
     });
     if (result.pass) {
+      // A pass record stands once written: a later failing review of the same commit does not remove it. This is
+      // deliberate. /code-review's findings vary from run to run, so cancelling would make one commit flip between
+      // pushable and not. To gate a commit again, delete this file or amend the commit.
       writeJson(path.join(dir, "passed", `${commit}.json`), {
         format: RECORD_FORMAT,
         kind: "review",
