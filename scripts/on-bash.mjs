@@ -68,8 +68,19 @@ export function shouldDeny(command) {
   return null;
 }
 
-// Run as a hook only when started directly (`node on-bash.mjs`), not when a test imports shouldDeny.
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// True when this file was started directly (`node on-bash.mjs`), not imported by a test. Node resolves symlinks
+// for import.meta.url but not for process.argv[1], so resolve them here too: the plugin folder may be reached
+// through a link. A path that cannot be resolved means not started directly.
+function startedDirectly() {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+// Run as a hook only when started directly, not when a test imports shouldDeny.
+if (startedDirectly()) {
   try {
     const input = JSON.parse(fs.readFileSync(0, "utf8"));
     const reason = shouldDeny(input?.tool_input?.command);
