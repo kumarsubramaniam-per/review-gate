@@ -110,10 +110,17 @@ export function hooksDir(cwd) {
     return { ok: true, dir: path.resolve(cwd, git(cwd, ["rev-parse", "--git-path", "hooks"])) };
   }
 
-  // Git reads a relative core.hooksPath from the worktree's top folder, and does not expand ~ unless asked to; a
-  // leading ~/ is expanded here so the check below sees the folder a person would mean.
+  // Git reads a relative core.hooksPath from the worktree's top folder, and expands a leading ~/ (this user's home)
+  // and ~user/ (another user's home). ~/ is expanded here the same way, so the check below sees the folder git uses.
+  // ~user/ is not: Node has no plain way to find another user's home, so setup refuses rather than guess.
   let wanted = configured;
   if (wanted.startsWith("~/")) wanted = path.join(os.homedir(), wanted.slice(2));
+  else if (wanted.startsWith("~")) {
+    return {
+      ok: false,
+      error: "core.hooksPath uses ~user/, which setup cannot check; set it to an absolute path or unset it",
+    };
+  }
   let dir;
   try {
     dir = path.resolve(worktreeRoot(cwd), wanted);

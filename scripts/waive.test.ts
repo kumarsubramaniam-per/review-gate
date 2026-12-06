@@ -31,6 +31,15 @@ const waive = (cwd: string, args: string[], script = WAIVE, env: NodeJS.ProcessE
     env: { ...process.env, REVIEW_GATE_DATA: "", ...env },
   });
 const recordPath = (dir: string, commit: string) => path.join(stateDir(dir), "passed", `${commit}.json`);
+// A review record as on-agent-stop.mjs writes it: a medium-effort review with no findings.
+const reviewRecord = (commit: string, extra: Record<string, unknown> = {}) => ({
+  format: RECORD_FORMAT,
+  kind: "review",
+  commit,
+  effort: "medium",
+  counts: { important: 0, pre_existing: 0, nit: 0 },
+  ...extra,
+});
 const readLogLines = (dir: string) =>
   fs
     .readFileSync(path.join(stateDir(dir), "log.jsonl"), "utf8")
@@ -76,7 +85,7 @@ describe("waive.mjs", () => {
   it("leaves an existing review record alone", () => {
     const r = repo();
     const head = r.run(["rev-parse", "HEAD"]);
-    writeJson(recordPath(r.dir, head), { format: RECORD_FORMAT, kind: "review", commit: head });
+    writeJson(recordPath(r.dir, head), reviewRecord(head));
     const before = fs.readFileSync(recordPath(r.dir, head), "utf8");
     const result = waive(r.dir, ["sample reason"]);
     expect(result.status).toBe(0);
@@ -84,7 +93,20 @@ describe("waive.mjs", () => {
     expect(fs.readFileSync(recordPath(r.dir, head), "utf8")).toBe(before);
   });
 
+  it("replaces a review record that the project's current settings no longer accept", () => {
+    const r = repo();
+    fs.mkdirSync(path.join(r.dir, ".claude"));
+    fs.writeFileSync(path.join(r.dir, ".claude", "review-gate.json"), '{"minEffort": "high"}');
+    const head = r.commit("settings"); // also commits the settings file, so the tree stays clean
+    writeJson(recordPath(r.dir, head), reviewRecord(head));
+    const result = waive(r.dir, ["sample reason"]);
+    expect(result.status).toBe(0);
+    const record = JSON.parse(fs.readFileSync(recordPath(r.dir, head), "utf8"));
+    expect(record).toMatchObject({ kind: "waiver", commit: head });
+  });
+
   it.each([
+    ["a review record without counts", (head: string) => reviewRecord(head, { counts: undefined })],
     ["an unknown kind", (head: string) => ({ format: RECORD_FORMAT, kind: "other", commit: head })],
     ["another commit", () => ({ format: RECORD_FORMAT, kind: "review", commit: "0".repeat(40) })],
     ["a non-object", () => []],

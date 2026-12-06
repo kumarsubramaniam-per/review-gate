@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { makeBareRemote, makeRepo } from "./test-repo";
+import { makeBareRemote, makeRepo, setOriginHead } from "./test-repo";
 
 // Tests for the Claude Code hook scripts (SubagentStart / SubagentStop). They run the real scripts with made-up hook
 // input against throwaway repos; the agent's sidecar files are fakes shaped like Claude Code's.
@@ -18,9 +18,11 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   while (cleanups.length) cleanups.pop()!();
 });
+// A throwaway repo whose remote default branch git knows ("main"), so a clean review on "feature" can pass.
 const repo = () => {
   const r = makeRepo();
   cleanups.push(r.cleanup);
+  setOriginHead(r.dir);
   return r;
 };
 const tempDir = () => {
@@ -150,6 +152,18 @@ describe("a code-review agent", () => {
     );
     expect(systemMessage(stop.stdout)).toContain("commit changed while the review ran");
     expect(fs.existsSync(path.join(gateDir(r.dir), "passed", `${second}.json`))).toBe(false);
+  });
+
+  it("records no pass when git does not know the remote's default branch, and says how to fix it", () => {
+    const r = makeRepo(); // no origin/HEAD
+    cleanups.push(r.cleanup);
+    const { stop } = review(r.dir, fakeAgent(), verdictMessage("[]"));
+    const result = stop();
+    expect(systemMessage(result.stdout)).toContain(
+      "git does not know the remote's default branch; run: git remote set-head origin --auto",
+    );
+    expect(fs.existsSync(path.join(gateDir(r.dir), "passed"))).toBe(false);
+    expect(readLog(r.dir)).toContain('"reason":"unknown-default-branch"');
   });
 
   it("reports an unknown commit when it never saw the review start", () => {

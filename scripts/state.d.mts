@@ -4,7 +4,7 @@ import type { Snapshot } from "./verdict.mjs";
 export const RECORD_FORMAT: 1;
 export function git(cwd: string, args: string[]): string;
 export function snapshot(cwd: string): Snapshot;
-export function defaultBranch(cwd: string): string;
+export function defaultBranch(cwd: string): string | null;
 export function worktreeRoot(cwd: string): string;
 export function stateDir(cwd: string): string;
 export function readJson(file: string): unknown | null;

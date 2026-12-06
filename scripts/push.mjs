@@ -2,6 +2,7 @@
 // unit-tested in push.test.ts; check-push.mjs wires them to git and the gate's records.
 
 import { RECORD_FORMAT } from "./state.mjs";
+import { isAcceptedEffort } from "./verdict.mjs";
 
 const ZERO = /^0+$/;
 
@@ -30,15 +31,33 @@ export function isValidRecord(record, commit) {
   );
 }
 
+// A valid record is checked again against the project's settings at push time: a review recorded before the minimum
+// effort was raised, or before a severity was added to blockOn, no longer counts. The owner's waiver always counts.
+// Missing or unreadable effort or counts never count (fail closed).
+const SEVERITIES = ["important", "pre_existing", "nit"];
+const isCount = (n) => Number.isInteger(n) && n >= 0;
+
+export function recordMeetsSettings(record, settings) {
+  if (record.kind === "waiver") return true;
+  if (!isAcceptedEffort(record.effort, settings.minEffort)) return false;
+  const counts = record.counts;
+  if (counts === null || typeof counts !== "object") return false;
+  if (!SEVERITIES.every((severity) => isCount(counts[severity]))) return false;
+  return settings.blockOn.every((severity) => counts[severity] === 0);
+}
+
 // Only the tip of each pushed ref needs a pass record: the review covers the whole branch below it. Where it is pushed
 // does not matter: keeping direct pushes off the default branch is the job of the git host's branch protection, not
-// this gate.
-export function checkPush(refs, { resolveCommit, readRecord }) {
+// this gate. Each refused commit carries a reason: "no-record" (none, or not a valid one) or "below-settings" (a valid
+// review record that the current settings no longer accept).
+export function checkPush(refs, { resolveCommit, readRecord, settings }) {
   const missing = [];
   for (const { localRef, localSha } of refs) {
     if (ZERO.test(localSha)) continue; // a deletion pushes no code
     const commit = resolveCommit(localSha); // an annotated tag resolves to the commit it points to
-    if (!isValidRecord(readRecord(commit), commit)) missing.push({ commit, localRef });
+    const record = readRecord(commit);
+    if (!isValidRecord(record, commit)) missing.push({ commit, localRef, reason: "no-record" });
+    else if (!recordMeetsSettings(record, settings)) missing.push({ commit, localRef, reason: "below-settings" });
   }
   return { allowed: missing.length === 0, missing };
 }

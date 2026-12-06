@@ -4,8 +4,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isValidRecord, waiverCommand } from "./push.mjs";
-import { appendLog, readJson, RECORD_FORMAT, snapshot, stateDir, writeJson } from "./state.mjs";
+import { readSettings } from "./config.mjs";
+import { isValidRecord, recordMeetsSettings, waiverCommand } from "./push.mjs";
+import { appendLog, readJson, RECORD_FORMAT, snapshot, stateDir, worktreeRoot, writeJson } from "./state.mjs";
 
 // The plugin's data folder, only to show the waiver command in messages. Run as
 // <data folder>/current/scripts/waive.mjs, it is three levels up (process.argv[1] keeps the path as typed, not the
@@ -38,9 +39,12 @@ try {
   const dir = stateDir(cwd);
   const file = path.join(dir, "passed", `${head}.json`);
   const existing = readJson(file);
-  // Only a record the push check accepts makes a waiver unnecessary; anything else (another commit, an unknown kind or
-  // another record format) is replaced.
-  if (isValidRecord(existing, head)) {
+  // Only a record the push check accepts makes a waiver unnecessary; anything else (another commit, an unknown kind,
+  // another record format, or a review the project's current settings no longer accept) is replaced. With an invalid
+  // settings file, no review record can be checked, so the waiver is written; the push stays refused until the file
+  // is fixed.
+  const loaded = readSettings(worktreeRoot(cwd));
+  if (isValidRecord(existing, head) && loaded.ok && recordMeetsSettings(existing, loaded.settings)) {
     fs.writeSync(1, `review gate: ${head.slice(0, 7)} already has a pass record (${existing.kind}); nothing to waive\n`);
     process.exit(0);
   }

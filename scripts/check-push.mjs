@@ -55,6 +55,8 @@ try {
       return commit;
     },
     readRecord: (commit) => readJson(path.join(dir, "passed", `${commit}.json`)),
+    // Review records are re-checked against the settings now in force, not those when the review ran.
+    settings: loaded.settings,
   });
   logQuietly({
     event: "push",
@@ -71,7 +73,12 @@ try {
       // No log yet.
     }
     const lines = ["review gate: push refused."];
-    for (const { commit, localRef } of result.missing) {
+    for (const { commit, localRef, reason: problem } of result.missing) {
+      if (problem === "below-settings") {
+        const settingsLine = `pass record does not meet the current settings (${SETTINGS_FILE})`;
+        lines.push(`  ${commit.slice(0, 7)} (${localRef}): ${settingsLine}`);
+        continue;
+      }
       const reason = lastNoPassReason(logText, commit);
       // Object.hasOwn: a reason read from the log is only a string, and "constructor" must not find Object's.
       const why = reason && Object.hasOwn(REASON_TEXT, reason) ? `; last review: ${REASON_TEXT[reason]}` : "";

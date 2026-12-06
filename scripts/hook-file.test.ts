@@ -160,6 +160,25 @@ describe("hooksDir", () => {
     expect(withGitConfig("[core]\n\thooksPath = ~/.githooks\n", () => hooksDir(r.dir)).ok).toBe(false);
   });
 
+  // Git expands ~user/ only for a user that exists (for any other it stops with "failed to expand user dir"), so the
+  // user here is the one running the tests; the name comes from the machine, not from this file.
+  it("refuses a core.hooksPath of the form ~user/, which it cannot check", () => {
+    const r = repo();
+    for (const value of [`~${os.userInfo().username}/hooks`, `~${os.userInfo().username}`]) {
+      r.run(["config", "core.hooksPath", value]);
+      expect(withGitConfig("", () => hooksDir(r.dir))).toEqual({
+        ok: false,
+        error: "core.hooksPath uses ~user/, which setup cannot check; set it to an absolute path or unset it",
+      });
+    }
+  });
+
+  it("refuses when core.hooksPath names a user that does not exist (git itself cannot run)", () => {
+    const r = repo();
+    r.run(["config", "core.hooksPath", "~no-such-user-review-gate/hooks"]);
+    expect(withGitConfig("", () => hooksDir(r.dir)).ok).toBe(false);
+  });
+
   it("refuses outside a git repo", () => {
     expect(withGitConfig("", () => hooksDir(tempDir())).ok).toBe(false);
   });

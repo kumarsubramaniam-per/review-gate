@@ -8,7 +8,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-// Points <dataDir>/current at pluginRoot. Throws on failure.
+// Points <dataDir>/current at pluginRoot and returns "linked". Returns "not-a-link", changing nothing, when `current`
+// exists and is not a symbolic link (so not one the plugin made). Throws on any other failure.
 export function linkCurrent(dataDir, pluginRoot) {
   const target = path.resolve(pluginRoot); // absolute, so the link works whoever follows it from wherever
   fs.mkdirSync(dataDir, { recursive: true });
@@ -21,7 +22,7 @@ export function linkCurrent(dataDir, pluginRoot) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  if (existing && !existing.isSymbolicLink()) return;
+  if (existing && !existing.isSymbolicLink()) return "not-a-link";
 
   // Make the new link under a temp name unique to this process and call, then rename it over `current`. On macOS
   // and Linux a rename replaces the old link in one step, so a push running at that moment sees either the old
@@ -34,4 +35,5 @@ export function linkCurrent(dataDir, pluginRoot) {
     fs.rmSync(tmp, { force: true }); // leave no stray temp link behind (rm removes the link, not what it points at)
     throw error;
   }
+  return "linked";
 }

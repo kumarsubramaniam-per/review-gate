@@ -63,14 +63,21 @@ try {
 
 // The hook is in place; it finds the plugin through <data folder>/current. Until that link exists every push is
 // refused (the hook says the plugin is not found), and the SessionStart hook makes the link at the next session.
+let linked;
 try {
-  linkCurrent(dataDir, pluginRoot);
+  linked = linkCurrent(dataDir, pluginRoot);
 } catch (error) {
   const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
   refuse(
     `installed the pre-push hook at ${file}, but could not link the plugin (${why}); ` +
       "start a Claude Code session or re-run /review-gate:setup",
   );
+}
+
+// Something else sits at <data folder>/current (a folder or a plain file). It is never deleted, so setup stops here.
+if (linked === "not-a-link") {
+  const current = path.join(dataDir, "current");
+  refuse(`${current} is not a link the plugin made; move it away and run /review-gate:setup again`);
 }
 
 out(`review gate: installed the pre-push hook at ${file}`);

@@ -34,7 +34,7 @@ describe("linkCurrent", () => {
     const base = tempDir();
     const root = fakeRoot(base, "plugin-1.0.0");
     const dataDir = path.join(base, "data", "nested");
-    linkCurrent(dataDir, root);
+    expect(linkCurrent(dataDir, root)).toBe("linked");
     const current = path.join(dataDir, "current");
     expect(fs.lstatSync(current).isSymbolicLink()).toBe(true);
     expect(fs.readlinkSync(current)).toBe(root);
@@ -128,10 +128,20 @@ describe("linkCurrent", () => {
     const current = path.join(dataDir, "current");
     fs.mkdirSync(current, { recursive: true });
     fs.writeFileSync(path.join(current, "keep.txt"), "made-up content\n");
-    linkCurrent(dataDir, root);
+    expect(linkCurrent(dataDir, root)).toBe("not-a-link");
     expect(fs.lstatSync(current).isDirectory()).toBe(true);
     expect(fs.readFileSync(path.join(current, "keep.txt"), "utf8")).toBe("made-up content\n");
     expect(fs.readdirSync(dataDir)).toEqual(["current"]);
+  });
+
+  it("leaves a plain `current` file alone and says it is not a link", () => {
+    const base = tempDir();
+    const root = fakeRoot(base, "plugin-1.0.0");
+    const dataDir = path.join(base, "data");
+    fs.mkdirSync(dataDir);
+    fs.writeFileSync(path.join(dataDir, "current"), "made-up content\n");
+    expect(linkCurrent(dataDir, root)).toBe("not-a-link");
+    expect(fs.readFileSync(path.join(dataDir, "current"), "utf8")).toBe("made-up content\n");
   });
 
   it("throws when the data folder cannot be created", () => {
@@ -205,5 +215,16 @@ describe("on-session-start.mjs", () => {
       fs.chmodSync(locked, 0o700);
     }
     expect(fs.readdirSync(locked)).toEqual([]);
+  });
+
+  it("with a `current` folder it did not make, exits 0 silently and leaves it alone", () => {
+    const base = tempDir();
+    const root = fakeRoot(base, "plugin-1.0.0");
+    const dataDir = path.join(base, "data");
+    fs.mkdirSync(path.join(dataDir, "current"), { recursive: true });
+    const result = run({ CLAUDE_PLUGIN_ROOT: root, CLAUDE_PLUGIN_DATA: dataDir });
+    expect(result.status).toBe(0);
+    expect(result.stdout + result.stderr).toBe("");
+    expect(fs.lstatSync(path.join(dataDir, "current")).isDirectory()).toBe(true);
   });
 });

@@ -22,6 +22,7 @@ export const REASON_TEXT = {
   "head-moved": "the checked-out commit changed while the review ran",
   "default-branch": "the review ran on the default branch",
   "detached-head": "the review ran on a detached HEAD",
+  "unknown-default-branch": "git does not know the remote's default branch; run: git remote set-head origin --auto",
   "low-effort": "the review ran below the project's minimum effort",
   "unknown-effort": "the review's effort level could not be read",
   "targeted-review": "the review was launched with a target or extra arguments (only /code-review [effort] counts)",
@@ -71,6 +72,7 @@ export function isAcceptedEffort(effort, minEffort) {
   return rank !== -1 && minRank !== -1 && rank >= minRank;
 }
 
+// `defaultBranch` is null when git does not know it; the review is then refused rather than judged against a guess.
 // `settings` is { minEffort, blockOn } from the project's .claude/review-gate.json (or the defaults).
 export function judgeReview({ start, now, effort, description, message, defaultBranch, settings }) {
   const fail = (reason, counts = null) => ({ pass: false, reason, counts });
@@ -82,6 +84,7 @@ export function judgeReview({ start, now, effort, description, message, defaultB
   if (!now.clean) return fail("dirty-now");
   if (now.head !== start.head) return fail("head-moved");
   if (start.branch === null) return fail("detached-head");
+  if (typeof defaultBranch !== "string" || defaultBranch === "") return fail("unknown-default-branch");
   if (start.branch === defaultBranch) return fail("default-branch");
   if (!KNOWN_EFFORTS.includes(effort)) return fail("unknown-effort");
   if (!isAcceptedEffort(effort, settings.minEffort)) return fail("low-effort");

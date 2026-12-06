@@ -81,8 +81,8 @@ describe("stateDir on a git without --path-format", () => {
 });
 
 describe("defaultBranch", () => {
-  it("falls back to main without a remote", () => {
-    expect(defaultBranch(repo().dir)).toBe("main");
+  it("is null when git does not know origin's HEAD (no guess)", () => {
+    expect(defaultBranch(repo().dir)).toBeNull();
   });
 
   it("reads origin's HEAD when it is set", () => {

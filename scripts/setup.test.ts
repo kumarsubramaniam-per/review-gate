@@ -90,6 +90,19 @@ describe("setup.mjs", () => {
     expect(fs.existsSync(hookFile(r.dir))).toBe(false);
   });
 
+  it("refuses in one line when the data folder's `current` is not a link, and leaves it alone", () => {
+    const r = repo();
+    const data = tempDir();
+    fs.mkdirSync(path.join(data, "current"));
+    const result = setup(r.dir, ["--data-dir", data]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(
+      `review gate: ${path.join(data, "current")} is not a link the plugin made; ` +
+        "move it away and run /review-gate:setup again\n",
+    );
+    expect(fs.lstatSync(path.join(data, "current")).isDirectory()).toBe(true);
+  });
+
   it("refuses outside a git repo", () => {
     const result = setup(tempDir(), ["--data-dir", tempDir()]);
     expect(result.status).toBe(1);
@@ -229,7 +242,10 @@ describe("the written pre-push hook, end to end", () => {
     spawnSync("git", ["push", "-q", "origin", "feature"], { cwd: dir, encoding: "utf8", env: isolatedEnv() });
   const record = (dir: string) => {
     const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
-    writeJson(path.join(stateDir(dir), "passed", `${commit}.json`), { format: RECORD_FORMAT, kind: "review", commit });
+    // A record as on-agent-stop.mjs writes it: a medium-effort review with no findings.
+    const counts = { important: 0, pre_existing: 0, nit: 0 };
+    const record = { format: RECORD_FORMAT, kind: "review", commit, effort: "medium", counts };
+    writeJson(path.join(stateDir(dir), "passed", `${commit}.json`), record);
   };
   // Runs the hook file itself with sh, as git would, with no refs on stdin.
   const runHook = (dir: string, env: NodeJS.ProcessEnv = {}) =>
@@ -383,13 +399,25 @@ describe("remove.mjs", () => {
     expect(result.stdout).toContain("no pre-push hook");
   });
 
+  // The skill passes "${CLAUDE_PLUGIN_DATA}", which is empty when Claude Code does not set it.
+  it("treats an empty --data-dir as not given, removing the hook and naming the default data folder", () => {
+    for (const args of [["--data-dir", ""], ["--data-dir", "", "--purge"]]) {
+      const r = installed();
+      const result = remove(r.dir, args);
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(hookFile(r.dir))).toBe(false);
+      const lastStep = result.stdout.trim().split("\n").at(-1);
+      expect(lastStep).toContain("the plugin's data folder under ~/.claude/plugins/data/");
+    }
+  });
+
   it("refuses an unknown argument and outside a git repo", () => {
     const r = installed();
     for (const args of [
       ["--everything"],
       ["--data-dir"],
-      ["--data-dir", ""],
       ["--purge", "--purge"],
+      ["--data-dir", "", "--data-dir", tempDir()],
       ["--data-dir", tempDir(), "--data-dir", tempDir()],
     ]) {
       const result = remove(r.dir, args);

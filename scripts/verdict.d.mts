@@ -15,6 +15,7 @@ export type Reason =
   | "head-moved"
   | "default-branch"
   | "detached-head"
+  | "unknown-default-branch"
   | "low-effort"
   | "unknown-effort"
   | "targeted-review"
@@ -35,6 +36,6 @@ export function judgeReview(input: {
   effort?: string;
   description?: string;
   message?: string;
-  defaultBranch: string;
+  defaultBranch: string | null;
   settings: { minEffort: Effort; blockOn: readonly Severity[] };
 }): { pass: boolean; reason: Reason; counts: Counts | null };

@@ -32,11 +32,13 @@ export function snapshot(cwd) {
   return { head, branch, clean };
 }
 
+// The remote's default branch, from refs/remotes/origin/HEAD (set by `git clone` or `git remote set-head`). Null when
+// git does not know it: guessing a name such as "main" could let a review of the real default branch pass.
 export function defaultBranch(cwd) {
   try {
-    return git(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//, "");
+    return git(cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//, "") || null;
   } catch {
-    return "main";
+    return null;
   }
 }
 

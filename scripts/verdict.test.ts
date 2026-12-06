@@ -113,7 +113,7 @@ describe("judgeReview", () => {
     effort: "medium",
     description: "/code-review medium",
     message: reviewMessage("[]"),
-    defaultBranch: "main",
+    defaultBranch: "main" as string | null,
     settings: DEFAULT_SETTINGS,
   });
 
@@ -141,6 +141,26 @@ describe("judgeReview", () => {
     const input = baseline();
     input.now = { ...snap, head: "def" };
     expect(judgeReview(input)).toMatchObject({ pass: false, reason: "head-moved" });
+  });
+
+  it("refuses a review when the default branch is unknown", () => {
+    expect(judgeReview({ ...baseline(), defaultBranch: null })).toMatchObject({
+      pass: false,
+      reason: "unknown-default-branch",
+    });
+  });
+
+  it("reports a detached HEAD before an unknown default branch", () => {
+    const input = { ...baseline(), defaultBranch: null };
+    input.start = { ...snap, branch: null };
+    input.now = { ...snap, branch: null };
+    expect(judgeReview(input)).toMatchObject({ reason: "detached-head" });
+  });
+
+  it("explains an unknown default branch with the command that fixes it", () => {
+    expect(REASON_TEXT["unknown-default-branch"]).toBe(
+      "git does not know the remote's default branch; run: git remote set-head origin --auto",
+    );
   });
 
   it("refuses a review of the default branch", () => {

@@ -17,7 +17,8 @@ try {
 try {
   const dataDir = process.env.CLAUDE_PLUGIN_DATA;
   const pluginRoot = process.env.CLAUDE_PLUGIN_ROOT;
-  // Without both, there is nothing safe to link; do nothing rather than guess a folder.
+  // Without both, there is nothing safe to link; do nothing rather than guess a folder. A `current` that is not a
+  // link ("not-a-link") is left alone without a word: /review-gate:setup is where that gets reported.
   if (dataDir && pluginRoot) linkCurrent(dataDir, pluginRoot);
 } catch {
   // Unwritable data folder or another file error: keep whatever link was there.

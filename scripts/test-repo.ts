@@ -33,6 +33,14 @@ export function makeRepo() {
   };
 }
 
+// Tells git that origin's default branch is `branch`, as `git clone` or `git remote set-head origin --auto` would.
+// The gate refuses to judge a review when git does not know the default branch, so tests that expect a pass call this.
+// Only the two refs are written: no remote is configured and nothing is fetched.
+export function setOriginHead(repoDir: string, branch = "main") {
+  run(repoDir, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
+  run(repoDir, ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${branch}`]);
+}
+
 export function makeBareRemote() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-remote-"));
   run(dir, ["init", "-q", "--bare"]);

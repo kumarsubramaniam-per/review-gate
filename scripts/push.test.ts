@@ -3,7 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkPush, isValidRecord, lastNoPassReason, parsePushLines, waiverCommand } from "./push.mjs"; // types from push.d.mts
+import { DEFAULT_SETTINGS } from "./config.mjs";
+import {
+  checkPush,
+  isValidRecord,
+  lastNoPassReason,
+  parsePushLines,
+  recordMeetsSettings,
+  waiverCommand,
+} from "./push.mjs"; // types from push.d.mts
 import { RECORD_FORMAT, stateDir, writeJson } from "./state.mjs";
 import { installTestHook, makeBareRemote, makeRepo } from "./test-repo";
 
@@ -18,11 +26,21 @@ const ref = (localSha: string, localRef = "refs/heads/feature", remoteSha = ZERO
   remoteRef: localRef,
   remoteSha,
 });
-const deps = (records: Record<string, unknown>) => ({
+const deps = (records: Record<string, unknown>, settings = DEFAULT_SETTINGS) => ({
   resolveCommit: (sha: string) => sha,
   readRecord: (commit: string) => records[commit] ?? null,
+  settings,
 });
-const review = (commit: string) => ({ format: RECORD_FORMAT, kind: "review", commit });
+// A review record as on-agent-stop.mjs writes it: a medium-effort review with no findings.
+const review = (commit: string, extra: Record<string, unknown> = {}) => ({
+  format: RECORD_FORMAT,
+  kind: "review",
+  commit,
+  effort: "medium",
+  counts: { important: 0, pre_existing: 0, nit: 0 },
+  ...extra,
+});
+const waiver = (commit: string) => ({ format: RECORD_FORMAT, kind: "waiver", commit });
 
 describe("parsePushLines", () => {
   it("reads one ref per line", () => {
@@ -53,7 +71,7 @@ describe("checkPush", () => {
   it("refuses a commit without a record and lists it", () => {
     expect(checkPush([ref(A)], deps({}))).toEqual({
       allowed: false,
-      missing: [{ commit: A, localRef: "refs/heads/feature" }],
+      missing: [{ commit: A, localRef: "refs/heads/feature", reason: "no-record" }],
     });
   });
 
@@ -77,7 +95,7 @@ describe("checkPush", () => {
     const result = checkPush([ref(A), ref(B, "refs/heads/other")], deps({ [A]: review(A) }));
     expect(result).toEqual({
       allowed: false,
-      missing: [{ commit: B, localRef: "refs/heads/other" }],
+      missing: [{ commit: B, localRef: "refs/heads/other", reason: "no-record" }],
     });
   });
 
@@ -86,8 +104,60 @@ describe("checkPush", () => {
     const result = checkPush([ref(tagObject, "refs/tags/v1")], {
       resolveCommit: (sha: string) => (sha === tagObject ? A : sha),
       readRecord: (commit: string) => (commit === A ? review(A) : null),
+      settings: DEFAULT_SETTINGS,
     });
     expect(result.allowed).toBe(true);
+  });
+});
+
+describe("recordMeetsSettings", () => {
+  const high = { ...DEFAULT_SETTINGS, minEffort: "high" as const };
+
+  it("counts a review at or above the minimum effort with no blocked findings", () => {
+    expect(recordMeetsSettings(review(A), DEFAULT_SETTINGS)).toBe(true);
+    expect(recordMeetsSettings(review(A, { effort: "max" }), high)).toBe(true);
+  });
+
+  it("does not count a review below the current minimum effort", () => {
+    expect(recordMeetsSettings(review(A), high)).toBe(false);
+  });
+
+  it("does not count a review with findings of a severity the settings now block on", () => {
+    const record = review(A, { counts: { important: 0, pre_existing: 1, nit: 0 } });
+    expect(recordMeetsSettings(record, { ...DEFAULT_SETTINGS, blockOn: ["important"] })).toBe(true);
+    expect(recordMeetsSettings(record, DEFAULT_SETTINGS)).toBe(false);
+  });
+
+  it("counts nits unless the settings block on them", () => {
+    const record = review(A, { counts: { important: 0, pre_existing: 0, nit: 2 } });
+    expect(recordMeetsSettings(record, DEFAULT_SETTINGS)).toBe(true);
+    expect(recordMeetsSettings(record, { ...DEFAULT_SETTINGS, blockOn: ["nit"] })).toBe(false);
+  });
+
+  it.each([
+    ["no effort", { effort: undefined }],
+    ["an unknown effort", { effort: "sometimes" }],
+    ["no counts", { counts: undefined }],
+    ["counts that are not an object", { counts: "none" }],
+    ["a count that is missing", { counts: { important: 0, nit: 0 } }],
+    ["a count that is not a number", { counts: { important: "0", pre_existing: 0, nit: 0 } }],
+    ["a negative count", { counts: { important: -1, pre_existing: 0, nit: 0 } }],
+  ])("does not count a review record with %s (fail closed)", (_name, extra) => {
+    expect(recordMeetsSettings(review(A, extra), DEFAULT_SETTINGS)).toBe(false);
+  });
+
+  it("always counts the owner's waiver", () => {
+    expect(recordMeetsSettings(waiver(A), { minEffort: "max", blockOn: ["important", "pre_existing", "nit"] })).toBe(
+      true,
+    );
+  });
+
+  it("is used by checkPush, which says why the record does not count", () => {
+    expect(checkPush([ref(A)], deps({ [A]: review(A) }, high))).toEqual({
+      allowed: false,
+      missing: [{ commit: A, localRef: "refs/heads/feature", reason: "below-settings" }],
+    });
+    expect(checkPush([ref(A)], deps({ [A]: waiver(A) }, high)).allowed).toBe(true);
   });
 });
 
@@ -319,5 +389,32 @@ describe("the pre-push hook with project settings", () => {
   it("names the project's minimum effort in the refusal", () => {
     const r = setup('{"minEffort": "high"}');
     expect(push(r.dir, {}).stderr).toContain("Run /code-review (high or higher)");
+  });
+
+  const writeRecord = (dir: string, record: { commit: string }) =>
+    writeJson(path.join(stateDir(dir), "passed", `${record.commit}.json`), record);
+  const tip = (r: ReturnType<typeof makeRepo>) => r.run(["rev-parse", "HEAD"]);
+  const SETTINGS_LINE = "pass record does not meet the current settings (.claude/review-gate.json)";
+
+  it("refuses a medium-effort review record after the minimum effort was raised", () => {
+    const r = setup('{"minEffort": "high"}');
+    writeRecord(r.dir, review(tip(r)));
+    const result = push(r.dir, {});
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(`${tip(r).slice(0, 7)} (refs/heads/feature): ${SETTINGS_LINE}`);
+  });
+
+  it("refuses a review record with a pre_existing finding once the settings block on pre_existing", () => {
+    const r = setup('{"blockOn": ["important", "pre_existing"]}');
+    writeRecord(r.dir, review(tip(r), { counts: { important: 0, pre_existing: 1, nit: 0 } }));
+    const result = push(r.dir, {});
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(SETTINGS_LINE);
+  });
+
+  it("still allows a waived commit under the strictest settings", () => {
+    const r = setup('{"minEffort": "max", "blockOn": ["important", "pre_existing", "nit"]}');
+    writeRecord(r.dir, waiver(tip(r)));
+    expect(push(r.dir, {}).status).toBe(0);
   });
 });

@@ -46,7 +46,17 @@ function runsWaiver(words) {
   return isProgram(words[0], "node") && words.slice(1).some((word) => path.basename(word) === "waive.mjs");
 }
 
-// `git … push … --no-verify`: the git subcommand is push, and --no-verify is one of its words.
+// Git accepts any unique start of a long option (`--no-verif`, `--no-v`), and a word may carry `=value`. A word counts
+// as --no-verify when its name (the part before any `=`) starts --no-verify and is at least as long as `--no-v`, the
+// shortest start that rules out other push options such as `--no-thin`.
+const NO_VERIFY = "--no-verify";
+const SHORTEST = "--no-v".length;
+function isNoVerify(word) {
+  const name = word.split("=")[0];
+  return name.length >= SHORTEST && NO_VERIFY.startsWith(name);
+}
+
+// `git … push … --no-verify`: the git subcommand is push, and --no-verify (or a start of it) is one of its words.
 function pushesWithoutVerify(words) {
   if (!isProgram(words[0], "git")) return false;
   // Find the subcommand: the first word that is not an option and not the value of `-C <dir>` or `-c <name=value>`.
@@ -54,7 +64,7 @@ function pushesWithoutVerify(words) {
   while (i < words.length && words[i].startsWith("-")) {
     i += words[i] === "-C" || words[i] === "-c" ? 2 : 1;
   }
-  return words[i] === "push" && words.slice(i + 1).includes("--no-verify");
+  return words[i] === "push" && words.slice(i + 1).some(isNoVerify);
 }
 
 // Which of the two commands `command` runs: { waiver, noVerify }, both false for anything else. Anything that is

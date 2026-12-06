@@ -64,6 +64,10 @@ describe("shouldDeny", () => {
     "true || git push --no-verify",
     "ls\ngit push --no-verify",
     '/usr/bin/git -c "core.x=1" push --no-verify origin',
+    // Git accepts any unique start of a long option, so these are --no-verify too.
+    "git push --no-verif",
+    "git push origin --no-v feature",
+    "git push --no-verify=1",
   ])("denies %j", (command) => {
     expect(shouldDeny(command)).toMatch(/^review gate: the waiver and git push --no-verify are for the owner/);
   });
@@ -80,6 +84,10 @@ describe("shouldDeny", () => {
     "git commit --no-verify | git push",
     "node other.mjs && cat waive.mjs",
     "git log push --no-verify-ish",
+    // Too short to be only --no-verify, or another push option.
+    "git push --no",
+    "git push --no-thin origin feature",
+    "git push --no-verify-ish",
   ])("allows %j", (command) => {
     expect(shouldDeny(command)).toBeNull();
   });

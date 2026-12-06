@@ -16,16 +16,20 @@ const refuse = (reason) => {
   process.exit(1);
 };
 
-// Arguments, in any order and each at most once: --purge, and --data-dir with a non-empty folder.
+// Arguments, in any order and each at most once: --purge, and --data-dir followed by a folder. An empty folder
+// counts as not given: the skill passes "${CLAUDE_PLUGIN_DATA}", which is empty if Claude Code does not set it, and
+// removing the hook should still work then (the data folder is only named in the last step).
 const USAGE = 'usage: remove.mjs [--data-dir "<plugin data folder>"] [--purge] (run it through /review-gate:remove)';
 let purge = false;
+let sawDataDir = false;
 let dataDir = null;
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
   if (args[i] === "--purge" && !purge) {
     purge = true;
-  } else if (args[i] === "--data-dir" && dataDir === null && args[i + 1]) {
-    dataDir = path.resolve(args[i + 1]);
+  } else if (args[i] === "--data-dir" && !sawDataDir && i + 1 < args.length) {
+    sawDataDir = true;
+    if (args[i + 1] !== "") dataDir = path.resolve(args[i + 1]);
     i++; // the folder was the next word
   } else {
     refuse(USAGE);
